@@ -472,7 +472,7 @@
 
 .swatches {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(6, 1fr);
   gap: 8px;
   margin-bottom: 28px;
 }
@@ -492,6 +492,24 @@
 .swatch.active {
   outline: 2px solid var(--lime);
   outline-offset: 2px;
+}
+
+.custom-color {
+  position: relative;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.custom-color input[type='color'] {
+  position: absolute;
+  inset: -4px;
+  width: calc(100% + 8px);
+  height: calc(100% + 8px);
+  opacity: 0;
+  cursor: pointer;
+  border: none;
+  padding: 0;
+  background: none;
 }
 
 .finishes {

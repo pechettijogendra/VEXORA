@@ -114,10 +114,10 @@ export function StudioMock() {
     return bodyMat.current ? [bodyMat.current] : []
   }
 
-  // Smooth GSAP material color transitions on swatch select
-  const pickSwatch = (i: number) => {
-    setColor(SWATCHES[i])
-    const target = new THREE.Color(SWATCHES[i])
+  // Smooth GSAP material color transitions
+  const applyColor = (hex: string) => {
+    setColor(hex)
+    const target = new THREE.Color(hex)
     for (const mat of activeMaterials()) {
       if (!('color' in mat)) continue
       const colorObj = (mat as unknown as { color: THREE.Color }).color
@@ -130,6 +130,8 @@ export function StudioMock() {
       })
     }
   }
+
+  const pickSwatch = (i: number) => applyColor(SWATCHES[i])
 
   // Finish presets tween PBR properties (skipped for unlit materials)
   const pickFinish = (f: Finish) => {
@@ -320,6 +322,18 @@ export function StudioMock() {
                     aria-label={`color ${c}`}
                   />
                 ))}
+                <label
+                  className={`swatch custom-color ${activeSwatch === -1 ? 'active' : ''}`}
+                  style={{ background: color }}
+                  title="Custom color"
+                >
+                  <input
+                    type="color"
+                    value={color}
+                    onChange={(e) => applyColor(e.target.value)}
+                    aria-label="custom color"
+                  />
+                </label>
               </div>
               <p className="panel-label mono">FINISH</p>
               <div className="finishes">
