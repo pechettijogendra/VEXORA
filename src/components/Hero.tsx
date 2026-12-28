@@ -1,10 +1,10 @@
-import { Suspense, useEffect, useRef } from 'react'
+import { Suspense, useCallback, useEffect, useRef } from 'react'
 import { Canvas } from '@react-three/fiber'
-import { OrbitControls } from '@react-three/drei'
+import { ContactShadows, OrbitControls } from '@react-three/drei'
 import type { Group } from 'three'
 import { animate, stagger } from 'animejs'
 import { gsap } from '../lib/gsap'
-import { Scene } from './Scene'
+import { ModelLoader } from './ModelLoader'
 import { useParallax } from '../hooks/useParallax'
 
 const LINE_1 = 'CUSTOMIZE'
@@ -40,6 +40,7 @@ export function Hero() {
   const viewportRef = useParallax<HTMLDivElement>(0.1)
   const sectionRef = useRef<HTMLElement>(null)
   const groupRef = useRef<Group>(null)
+  const onModelReady = useCallback(() => {}, [])
 
   useEffect(() => {
     gsap.from('.nav', { yPercent: -100, duration: 0.9, ease: 'power3.out' })
@@ -128,7 +129,19 @@ export function Hero() {
             <color attach="background" args={['#111311']} />
             <fog attach="fog" args={['#111311', 14, 26]} />
             <Suspense fallback={null}>
-              <Scene groupRef={groupRef} />
+              <ModelLoader
+                url="/models/boom-box.glb"
+                onReady={onModelReady}
+                groupRef={groupRef}
+              />
+              <ContactShadows
+                position={[0, -1.42, 0]}
+                opacity={0.5}
+                scale={7}
+                blur={2.5}
+                far={3}
+                color="#111311"
+              />
             </Suspense>
             <OrbitControls
               enablePan={false}

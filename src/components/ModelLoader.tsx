@@ -2,10 +2,10 @@ import { useEffect, useMemo, type Ref } from 'react'
 import { useGLTF } from '@react-three/drei'
 import { SkeletonUtils } from 'three-stdlib'
 import * as THREE from 'three'
-import type { Group, MeshStandardMaterial } from 'three'
+import type { Group, Material } from 'three'
 import type { MaterialSlot } from '../store/configStore'
 
-export type MaterialRegistry = Map<string, MeshStandardMaterial[]>
+export type MaterialRegistry = Map<string, Material[]>
 
 interface ModelLoaderProps {
   url: string
@@ -50,7 +50,8 @@ export function ModelLoader({ url, onReady, groupRef }: ModelLoaderProps) {
       if (!mesh.isMesh) return
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
       for (const mat of mats) {
-        if (!(mat instanceof THREE.MeshStandardMaterial)) continue
+        // Accept any material with a color channel (PBR, basic, physical...)
+        if (!('color' in mat)) continue
         let slotId = slotByMat.get(mat.uuid)
         if (!slotId) {
           slotId = mat.uuid

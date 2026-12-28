@@ -1,9 +1,9 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Canvas, useThree } from '@react-three/fiber'
-import { OrbitControls } from '@react-three/drei'
+import { ContactShadows, OrbitControls } from '@react-three/drei'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
 import * as THREE from 'three'
-import type { Group, MeshStandardMaterial } from 'three'
+import type { Group, Material, MeshStandardMaterial } from 'three'
 import { gsap } from '../lib/gsap'
 import { Scene } from './Scene'
 import { ModelLoader } from './ModelLoader'
@@ -22,7 +22,7 @@ const FALLBACK_COMPONENTS = ['MF_UPPER', 'MF_SOLE', 'MF_LACES', 'MF_TONGUE', 'MF
 const SWATCHES = ['#111311', '#F5F5F0', '#A5D66F', '#898D88', '#B4552D']
 const FINISHES: Finish[] = ['MATTE', 'SATIN', 'GLOSS']
 const CAMERAS: CameraView[] = ['FRONT', 'SIDE', 'TOP', '¾ VIEW']
-const SAMPLE_MODEL = '/models/coffee-mug.glb'
+const SAMPLE_MODEL = '/models/boom-box.glb'
 
 const CAM_POSITIONS: Record<CameraView, [number, number, number]> = {
   FRONT: [0, 0.6, 8],
@@ -106,7 +106,7 @@ export function StudioMock() {
   )
 
   /** Materials targeted by color/finish edits for the active slot. */
-  const activeMaterials = (): MeshStandardMaterial[] => {
+  const activeMaterials = (): Material[] => {
     if (modelUrl && slots.length > 0) {
       const slot = slots[component]
       return slot ? (registryRef.current.get(slot.id) ?? []) : []
@@ -119,7 +119,9 @@ export function StudioMock() {
     setColor(SWATCHES[i])
     const target = new THREE.Color(SWATCHES[i])
     for (const mat of activeMaterials()) {
-      gsap.to(mat.color, {
+      if (!('color' in mat)) continue
+      const colorObj = (mat as unknown as { color: THREE.Color }).color
+      gsap.to(colorObj, {
         r: target.r,
         g: target.g,
         b: target.b,
@@ -129,11 +131,12 @@ export function StudioMock() {
     }
   }
 
-  // Finish presets tween PBR properties
+  // Finish presets tween PBR properties (skipped for unlit materials)
   const pickFinish = (f: Finish) => {
     setFinish(f)
     const props = FINISH_PROPS[f]
     for (const mat of activeMaterials()) {
+      if (!('roughness' in mat)) continue
       gsap.to(mat, {
         roughness: props.roughness,
         metalness: props.metalness,
@@ -284,6 +287,16 @@ export function StudioMock() {
                     />
                   )}
                 </Suspense>
+                {modelUrl && (
+                  <ContactShadows
+                    position={[0, -1.42, 0]}
+                    opacity={0.5}
+                    scale={7}
+                    blur={2.5}
+                    far={3}
+                    color="#111311"
+                  />
+                )}
                 <CameraRig view={view} />
                 <OrbitControls makeDefault enablePan={false} />
               </Canvas>

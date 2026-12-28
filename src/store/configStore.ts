@@ -67,7 +67,7 @@ export const useConfigStore = create<ConfigState>()(
         ...DEFAULTS,
         past: [],
         future: [],
-        modelUrl: null,
+        modelUrl: '/models/boom-box.glb',
         slots: [],
 
         setModelUrl: (modelUrl) => set({ modelUrl, slots: [], component: 0 }),
