@@ -1,0 +1,297 @@
+import { Suspense, useEffect, useRef, useState } from 'react'
+import { Canvas, useThree } from '@react-three/fiber'
+import { OrbitControls } from '@react-three/drei'
+import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
+import * as THREE from 'three'
+import type { Group, MeshStandardMaterial } from 'three'
+import { gsap } from '../lib/gsap'
+import { Scene } from './Scene'
+import { Reveal } from './Reveal'
+import {
+  useConfigStore,
+  exportConfig,
+  FINISH_PROPS,
+  type CameraView,
+  type Finish,
+} from '../store/configStore'
+
+const COMPONENTS = ['MF_UPPER', 'MF_SOLE', 'MF_LACES', 'MF_TONGUE', 'MF_LOGO']
+const SWATCHES = ['#111311', '#F5F5F0', '#A5D66F', '#898D88', '#B4552D']
+const FINISHES: Finish[] = ['MATTE', 'SATIN', 'GLOSS']
+const CAMERAS: CameraView[] = ['FRONT', 'SIDE', 'TOP', '¾ VIEW']
+
+const CAM_POSITIONS: Record<CameraView, [number, number, number]> = {
+  FRONT: [0, 0.6, 8],
+  SIDE: [8, 0.6, 0],
+  TOP: [0.01, 9, 0.01],
+  '¾ VIEW': [5.5, 4, 6.5],
+}
+
+/** GSAP camera preset tweens — runs inside the Canvas. */
+function CameraRig({ view }: { view: CameraView }) {
+  const camera = useThree((s) => s.camera)
+  const controls = useThree((s) => s.controls) as OrbitControlsImpl | null
+  const first = useRef(true)
+
+  useEffect(() => {
+    const pos = CAM_POSITIONS[view]
+    if (first.current) {
+      first.current = false
+      camera.position.set(...pos)
+      controls?.target.set(0, 0.4, 0)
+      controls?.update()
+      return
+    }
+    gsap.to(camera.position, {
+      x: pos[0],
+      y: pos[1],
+      z: pos[2],
+      duration: 1.4,
+      ease: 'power3.inOut',
+    })
+    if (controls) {
+      gsap.to(controls.target, {
+        x: 0,
+        y: 0.4,
+        z: 0,
+        duration: 1.4,
+        ease: 'power3.inOut',
+        onUpdate: () => controls.update(),
+      })
+    }
+  }, [view, camera, controls])
+
+  return null
+}
+
+export function StudioMock() {
+  const component = useConfigStore((s) => s.component)
+  const color = useConfigStore((s) => s.color)
+  const finish = useConfigStore((s) => s.finish)
+  const view = useConfigStore((s) => s.view)
+  const { setComponent, setColor, setFinish, setView, reset, undo, redo, loadConfig } =
+    useConfigStore()
+
+  const bodyMat = useRef<MeshStandardMaterial>(null)
+  const groupRef = useRef<Group>(null)
+  const mockRef = useRef<HTMLDivElement>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const [initialColor] = useState(() => useConfigStore.getState().color)
+
+  // Smooth GSAP material color transitions on swatch select
+  const pickSwatch = (i: number) => {
+    setColor(SWATCHES[i])
+    const mat = bodyMat.current
+    if (!mat) return
+    const target = new THREE.Color(SWATCHES[i])
+    gsap.to(mat.color, {
+      r: target.r,
+      g: target.g,
+      b: target.b,
+      duration: 0.6,
+      ease: 'power2.inOut',
+    })
+  }
+
+  // Finish presets tween PBR properties
+  const pickFinish = (f: Finish) => {
+    setFinish(f)
+    const mat = bodyMat.current
+    if (!mat) return
+    const props = FINISH_PROPS[f]
+    gsap.to(mat, {
+      roughness: props.roughness,
+      metalness: props.metalness,
+      duration: 0.7,
+      ease: 'power2.inOut',
+    })
+  }
+
+  // Component select: pulse feedback on the model
+  const pickComponent = (i: number) => {
+    setComponent(i)
+    const g = groupRef.current
+    if (!g) return
+    gsap.fromTo(
+      g.scale,
+      { x: 1, y: 1, z: 1 },
+      { x: 1.04, y: 1.04, z: 1.04, duration: 0.18, yoyo: true, repeat: 1, ease: 'power2.out' },
+    )
+  }
+
+  // JSON config import
+  const onImport = async (file: File) => {
+    try {
+      const cfg = JSON.parse(await file.text())
+      loadConfig({
+        component: typeof cfg.component === 'number' ? cfg.component : undefined,
+        color: typeof cfg.color === 'string' ? cfg.color : undefined,
+        finish: FINISHES.includes(cfg.finish) ? cfg.finish : undefined,
+        view: CAMERAS.includes(cfg.view) ? cfg.view : undefined,
+      })
+    } catch {
+      /* invalid JSON — ignore */
+    }
+  }
+
+  // Keyboard: Ctrl/Cmd+Z undo, Ctrl/Cmd+Shift+Z or Ctrl+Y redo
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return
+      const k = e.key.toLowerCase()
+      if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo() }
+      else if ((k === 'z' && e.shiftKey) || k === 'y') { e.preventDefault(); redo() }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [undo, redo])
+
+  // Side panels slide in with ScrollTrigger
+  useEffect(() => {
+    const el = mockRef.current
+    if (!el) return
+    const tween = gsap.fromTo(
+      el.querySelectorAll('.mock-panel'),
+      { opacity: 0, x: (i) => (i === 0 ? -24 : 24) },
+      {
+        opacity: 1,
+        x: 0,
+        duration: 0.9,
+        stagger: 0.12,
+        ease: 'power3.out',
+        scrollTrigger: { trigger: el, start: 'top 80%', once: true },
+      },
+    )
+    return () => {
+      tween.scrollTrigger?.kill()
+      tween.kill()
+    }
+  }, [])
+
+  const activeSwatch = SWATCHES.indexOf(color)
+
+  return (
+    <section className="studio" id="studio">
+      <Reveal className="section-head">
+        <p className="eyebrow mono">THE STUDIO</p>
+        <h2>
+          A workspace,
+          <br />
+          <span className="text-stone">not a dashboard.</span>
+        </h2>
+      </Reveal>
+
+      <Reveal delay={100}>
+        <div className="mock" ref={mockRef}>
+          <div className="mock-bar">
+            <span className="mono">VEXORA / RUNNER-001</span>
+            <span className="mono mock-bar-right">SAVED · JSON</span>
+          </div>
+          <div className="mock-body">
+            <aside className="mock-panel mock-left">
+              <p className="panel-label mono">COMPONENTS</p>
+              {COMPONENTS.map((c, i) => (
+                <button
+                  key={c}
+                  onClick={() => pickComponent(i)}
+                  className={`panel-item mono ${i === component ? 'active' : ''}`}
+                >
+                  {c}
+                </button>
+              ))}
+            </aside>
+
+            <div className="mock-viewport">
+              <Canvas camera={{ position: [5.5, 4, 6.5], fov: 40 }}>
+                <color attach="background" args={['#111311']} />
+                <Suspense fallback={null}>
+                  <Scene
+                    groupRef={groupRef}
+                    bodyMatRef={bodyMat}
+                    bodyColor={initialColor}
+                  />
+                </Suspense>
+                <CameraRig view={view} />
+                <OrbitControls makeDefault enablePan={false} />
+              </Canvas>
+              <span className="viewport-tag tag-tl mono">PRODUCT / RUNNER-001</span>
+              <span className="viewport-tag tag-tr mono">
+                {COMPONENTS[component]}
+              </span>
+              <span className="viewport-tag tag-br mono">{view}</span>
+            </div>
+
+            <aside className="mock-panel mock-right">
+              <p className="panel-label mono">COLOR / MATERIAL</p>
+              <div className="swatches">
+                {SWATCHES.map((c, i) => (
+                  <button
+                    key={c}
+                    onClick={() => pickSwatch(i)}
+                    className={`swatch ${i === activeSwatch ? 'active' : ''}`}
+                    style={{ background: c }}
+                    aria-label={`color ${c}`}
+                  />
+                ))}
+              </div>
+              <p className="panel-label mono">FINISH</p>
+              <div className="finishes">
+                {FINISHES.map((f) => (
+                  <button
+                    key={f}
+                    onClick={() => pickFinish(f)}
+                    className={`panel-item mono ${finish === f ? 'active' : ''}`}
+                  >
+                    {f}
+                  </button>
+                ))}
+              </div>
+            </aside>
+          </div>
+          <div className="mock-bar mock-bottom">
+            {CAMERAS.map((c) => (
+              <button
+                key={c}
+                onClick={() => setView(c)}
+                className={`cam-btn mono ${view === c ? 'active' : ''}`}
+              >
+                {c}
+              </button>
+            ))}
+            <span className="mock-tools">
+              <button className="cam-btn mono" onClick={undo} title="Undo (Ctrl+Z)">
+                UNDO
+              </button>
+              <button className="cam-btn mono" onClick={redo} title="Redo (Ctrl+Shift+Z)">
+                REDO
+              </button>
+              <button className="cam-btn mono" onClick={reset}>
+                RESET
+              </button>
+              <button className="cam-btn mono" onClick={exportConfig}>
+                EXPORT JSON
+              </button>
+              <button
+                className="cam-btn mono"
+                onClick={() => fileRef.current?.click()}
+              >
+                IMPORT
+              </button>
+              <input
+                ref={fileRef}
+                type="file"
+                accept="application/json"
+                hidden
+                onChange={(e) => {
+                  const f = e.target.files?.[0]
+                  if (f) void onImport(f)
+                  e.target.value = ''
+                }}
+              />
+            </span>
+          </div>
+        </div>
+      </Reveal>
+    </section>
+  )
+}

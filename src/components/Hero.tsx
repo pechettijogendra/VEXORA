@@ -1,0 +1,141 @@
+import { Suspense, useEffect, useRef } from 'react'
+import { Canvas } from '@react-three/fiber'
+import { OrbitControls } from '@react-three/drei'
+import type { Group } from 'three'
+import { animate, stagger } from 'animejs'
+import { gsap } from '../lib/gsap'
+import { Scene } from './Scene'
+import { useParallax } from '../hooks/useParallax'
+
+const LINE_1 = 'CUSTOMIZE'
+const LINE_2 = 'REALITY'
+
+function SplitLine({ text, className }: { text: string; className?: string }) {
+  const ref = useRef<HTMLSpanElement>(null)
+
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    animate(el.querySelectorAll('.char'), {
+      opacity: [0, 1],
+      translateY: ['110%', '0%'],
+      duration: 1100,
+      delay: stagger(35),
+      ease: 'outExpo',
+    })
+  }, [])
+
+  return (
+    <span ref={ref} className={`split-line ${className ?? ''}`} aria-label={text}>
+      {text.split('').map((ch, i) => (
+        <span key={i} className="char" aria-hidden="true">
+          {ch === ' ' ? ' ' : ch}
+        </span>
+      ))}
+    </span>
+  )
+}
+
+export function Hero() {
+  const viewportRef = useParallax<HTMLDivElement>(0.1)
+  const sectionRef = useRef<HTMLElement>(null)
+  const groupRef = useRef<Group>(null)
+
+  useEffect(() => {
+    const ctx = gsap.context(() => {
+      gsap.from('.nav', { yPercent: -100, duration: 0.9, ease: 'power3.out' })
+      gsap.from('.eyebrow', {
+        opacity: 0,
+        y: 20,
+        duration: 0.8,
+        delay: 0.5,
+        ease: 'power3.out',
+      })
+      gsap.from('.hero-sub, .hero-actions, .hero-meta', {
+        opacity: 0,
+        y: 24,
+        duration: 0.9,
+        stagger: 0.1,
+        delay: 0.9,
+        ease: 'power3.out',
+      })
+      gsap.from('.viewport', {
+        opacity: 0,
+        scale: 0.96,
+        duration: 1.4,
+        delay: 0.4,
+        ease: 'power3.out',
+      })
+    }, sectionRef)
+
+    const spin = gsap.to(groupRef.current?.rotation ?? {}, {
+      y: Math.PI * 1.5,
+      ease: 'none',
+      scrollTrigger: {
+        trigger: sectionRef.current,
+        start: 'top bottom',
+        end: 'bottom top',
+        scrub: 1,
+      },
+    })
+
+    return () => {
+      ctx.revert()
+      spin.scrollTrigger?.kill()
+      spin.kill()
+    }
+  }, [])
+
+  return (
+    <section className="hero" id="top" ref={sectionRef}>
+      <div className="hero-copy">
+        <p className="eyebrow mono">VEXORA STUDIO — 3D PRODUCT CONFIGURATOR</p>
+        <h1 className="hero-title">
+          <SplitLine text={LINE_1} />
+          <SplitLine text={LINE_2} className="outline" />
+        </h1>
+        <p className="hero-sub">
+          An open-source platform for loading GLB products, editing PBR
+          materials and exporting cinematic visuals — no Three.js expertise
+          required.
+        </p>
+        <div className="hero-actions">
+          <a className="btn btn-primary" href="#studio">
+            Open Studio
+          </a>
+          <a className="btn btn-ghost" href="#features">
+            View Engine
+          </a>
+        </div>
+        <div className="hero-meta mono">
+          <span>THREE.JS</span>
+          <span>REACT</span>
+          <span>TYPESCRIPT</span>
+        </div>
+      </div>
+
+      <div className="hero-visual" ref={viewportRef}>
+        <div className="viewport">
+          <span className="viewport-tag tag-tl mono">VIEWPORT / 001</span>
+          <span className="viewport-tag tag-tr mono">DRAG TO ORBIT</span>
+          <span className="viewport-tag tag-bl mono">PBR / REALTIME</span>
+          <span className="viewport-tag tag-br mono">60 FPS</span>
+          <Canvas camera={{ position: [5.5, 4, 6.5], fov: 38 }}>
+            <color attach="background" args={['#111311']} />
+            <fog attach="fog" args={['#111311', 14, 26]} />
+            <Suspense fallback={null}>
+              <Scene groupRef={groupRef} />
+            </Suspense>
+            <OrbitControls
+              enablePan={false}
+              minDistance={4}
+              maxDistance={14}
+              autoRotate
+              autoRotateSpeed={0.6}
+            />
+          </Canvas>
+        </div>
+      </div>
+    </section>
+  )
+}
