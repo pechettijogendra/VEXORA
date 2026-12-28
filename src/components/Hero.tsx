@@ -42,8 +42,9 @@ export function Hero() {
   const groupRef = useRef<Group>(null)
 
   useEffect(() => {
+    gsap.from('.nav', { yPercent: -100, duration: 0.9, ease: 'power3.out' })
+
     const ctx = gsap.context(() => {
-      gsap.from('.nav', { yPercent: -100, duration: 0.9, ease: 'power3.out' })
       gsap.from('.eyebrow', {
         opacity: 0,
         y: 20,
@@ -68,21 +69,24 @@ export function Hero() {
       })
     }, sectionRef)
 
-    const spin = gsap.to(groupRef.current?.rotation ?? {}, {
-      y: Math.PI * 1.5,
-      ease: 'none',
-      scrollTrigger: {
-        trigger: sectionRef.current,
-        start: 'top bottom',
-        end: 'bottom top',
-        scrub: 1,
-      },
-    })
+    const rotation = groupRef.current?.rotation
+    const spin = rotation
+      ? gsap.to(rotation, {
+          y: Math.PI * 1.5,
+          ease: 'none',
+          scrollTrigger: {
+            trigger: sectionRef.current,
+            start: 'top bottom',
+            end: 'bottom top',
+            scrub: 1,
+          },
+        })
+      : null
 
     return () => {
       ctx.revert()
-      spin.scrollTrigger?.kill()
-      spin.kill()
+      spin?.scrollTrigger?.kill()
+      spin?.kill()
     }
   }, [])
 
