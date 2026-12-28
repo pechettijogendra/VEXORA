@@ -17,9 +17,18 @@ export const FINISH_PROPS: Record<Finish, { roughness: number; metalness: number
   GLOSS: { roughness: 0.15, metalness: 0.35 },
 }
 
+export interface MaterialSlot {
+  id: string
+  label: string
+}
+
 interface ConfigState extends ConfigSnapshot {
   past: ConfigSnapshot[]
   future: ConfigSnapshot[]
+  modelUrl: string | null
+  slots: MaterialSlot[]
+  setModelUrl: (url: string | null) => void
+  setSlots: (slots: MaterialSlot[]) => void
   setComponent: (i: number) => void
   setColor: (hex: string) => void
   setFinish: (f: Finish) => void
@@ -58,6 +67,11 @@ export const useConfigStore = create<ConfigState>()(
         ...DEFAULTS,
         past: [],
         future: [],
+        modelUrl: null,
+        slots: [],
+
+        setModelUrl: (modelUrl) => set({ modelUrl, slots: [], component: 0 }),
+        setSlots: (slots) => set({ slots }),
 
         setComponent: (component) => commit({ component }),
         setColor: (color) => commit({ color }),
@@ -97,7 +111,15 @@ export const useConfigStore = create<ConfigState>()(
           }),
       }
     },
-    { name: 'vexora-config' },
+    {
+      name: 'vexora-config',
+      partialize: (s) => ({
+        component: s.component,
+        color: s.color,
+        finish: s.finish,
+        view: s.view,
+      }),
+    },
   ),
 )
 

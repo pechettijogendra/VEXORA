@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Canvas, useThree } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
@@ -6,6 +6,8 @@ import * as THREE from 'three'
 import type { Group, MeshStandardMaterial } from 'three'
 import { gsap } from '../lib/gsap'
 import { Scene } from './Scene'
+import { ModelLoader } from './ModelLoader'
+import type { MaterialRegistry } from './ModelLoader'
 import { Reveal } from './Reveal'
 import {
   useConfigStore,
@@ -13,12 +15,14 @@ import {
   FINISH_PROPS,
   type CameraView,
   type Finish,
+  type MaterialSlot,
 } from '../store/configStore'
 
-const COMPONENTS = ['MF_UPPER', 'MF_SOLE', 'MF_LACES', 'MF_TONGUE', 'MF_LOGO']
+const FALLBACK_COMPONENTS = ['MF_UPPER', 'MF_SOLE', 'MF_LACES', 'MF_TONGUE', 'MF_LOGO']
 const SWATCHES = ['#111311', '#F5F5F0', '#A5D66F', '#898D88', '#B4552D']
 const FINISHES: Finish[] = ['MATTE', 'SATIN', 'GLOSS']
 const CAMERAS: CameraView[] = ['FRONT', 'SIDE', 'TOP', '¾ VIEW']
+const SAMPLE_MODEL = '/models/coffee-mug.glb'
 
 const CAM_POSITIONS: Record<CameraView, [number, number, number]> = {
   FRONT: [0, 0.6, 8],
@@ -69,42 +73,74 @@ export function StudioMock() {
   const color = useConfigStore((s) => s.color)
   const finish = useConfigStore((s) => s.finish)
   const view = useConfigStore((s) => s.view)
-  const { setComponent, setColor, setFinish, setView, reset, undo, redo, loadConfig } =
-    useConfigStore()
+  const modelUrl = useConfigStore((s) => s.modelUrl)
+  const slots = useConfigStore((s) => s.slots)
+  const {
+    setComponent,
+    setColor,
+    setFinish,
+    setView,
+    setModelUrl,
+    setSlots,
+    reset,
+    undo,
+    redo,
+    loadConfig,
+  } = useConfigStore()
 
   const bodyMat = useRef<MeshStandardMaterial>(null)
   const groupRef = useRef<Group>(null)
   const mockRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+  const modelFileRef = useRef<HTMLInputElement>(null)
+  const registryRef = useRef<MaterialRegistry>(new Map())
   const [initialColor] = useState(() => useConfigStore.getState().color)
+  const [dragging, setDragging] = useState(false)
+
+  const onModelReady = useCallback(
+    (newSlots: MaterialSlot[], registry: MaterialRegistry) => {
+      registryRef.current = registry
+      setSlots(newSlots)
+    },
+    [setSlots],
+  )
+
+  /** Materials targeted by color/finish edits for the active slot. */
+  const activeMaterials = (): MeshStandardMaterial[] => {
+    if (modelUrl && slots.length > 0) {
+      const slot = slots[component]
+      return slot ? (registryRef.current.get(slot.id) ?? []) : []
+    }
+    return bodyMat.current ? [bodyMat.current] : []
+  }
 
   // Smooth GSAP material color transitions on swatch select
   const pickSwatch = (i: number) => {
     setColor(SWATCHES[i])
-    const mat = bodyMat.current
-    if (!mat) return
     const target = new THREE.Color(SWATCHES[i])
-    gsap.to(mat.color, {
-      r: target.r,
-      g: target.g,
-      b: target.b,
-      duration: 0.6,
-      ease: 'power2.inOut',
-    })
+    for (const mat of activeMaterials()) {
+      gsap.to(mat.color, {
+        r: target.r,
+        g: target.g,
+        b: target.b,
+        duration: 0.6,
+        ease: 'power2.inOut',
+      })
+    }
   }
 
   // Finish presets tween PBR properties
   const pickFinish = (f: Finish) => {
     setFinish(f)
-    const mat = bodyMat.current
-    if (!mat) return
     const props = FINISH_PROPS[f]
-    gsap.to(mat, {
-      roughness: props.roughness,
-      metalness: props.metalness,
-      duration: 0.7,
-      ease: 'power2.inOut',
-    })
+    for (const mat of activeMaterials()) {
+      gsap.to(mat, {
+        roughness: props.roughness,
+        metalness: props.metalness,
+        duration: 0.7,
+        ease: 'power2.inOut',
+      })
+    }
   }
 
   // Component select: pulse feedback on the model
@@ -117,6 +153,20 @@ export function StudioMock() {
       { x: 1, y: 1, z: 1 },
       { x: 1.04, y: 1.04, z: 1.04, duration: 0.18, yoyo: true, repeat: 1, ease: 'power2.out' },
     )
+  }
+
+  // GLB loading: sample model or user file (drag & drop / file picker)
+  const loadModelFile = (file: File) => {
+    if (!/\.(glb|gltf)$/i.test(file.name)) return
+    const current = useConfigStore.getState().modelUrl
+    if (current?.startsWith('blob:')) URL.revokeObjectURL(current)
+    setModelUrl(URL.createObjectURL(file))
+  }
+
+  const loadSample = () => {
+    const current = useConfigStore.getState().modelUrl
+    if (current?.startsWith('blob:')) URL.revokeObjectURL(current)
+    setModelUrl(SAMPLE_MODEL)
   }
 
   // JSON config import
@@ -168,7 +218,9 @@ export function StudioMock() {
     }
   }, [])
 
+  const labels = modelUrl && slots.length > 0 ? slots.map((s) => s.label) : FALLBACK_COMPONENTS
   const activeSwatch = SWATCHES.indexOf(color)
+  const activeLabel = labels[Math.min(component, labels.length - 1)]
 
   return (
     <section className="studio" id="studio">
@@ -184,13 +236,13 @@ export function StudioMock() {
       <Reveal delay={100}>
         <div className="mock" ref={mockRef}>
           <div className="mock-bar">
-            <span className="mono">VEXORA / RUNNER-001</span>
+            <span className="mono">VEXORA / {modelUrl ? 'CUSTOM MODEL' : 'RUNNER-001'}</span>
             <span className="mono mock-bar-right">SAVED · JSON</span>
           </div>
           <div className="mock-body">
             <aside className="mock-panel mock-left">
               <p className="panel-label mono">COMPONENTS</p>
-              {COMPONENTS.map((c, i) => (
+              {labels.map((c, i) => (
                 <button
                   key={c}
                   onClick={() => pickComponent(i)}
@@ -201,24 +253,46 @@ export function StudioMock() {
               ))}
             </aside>
 
-            <div className="mock-viewport">
+            <div
+              className={`mock-viewport ${dragging ? 'dragging' : ''}`}
+              onDragOver={(e) => {
+                e.preventDefault()
+                setDragging(true)
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={(e) => {
+                e.preventDefault()
+                setDragging(false)
+                const f = e.dataTransfer.files?.[0]
+                if (f) loadModelFile(f)
+              }}
+            >
               <Canvas camera={{ position: [5.5, 4, 6.5], fov: 40 }}>
                 <color attach="background" args={['#111311']} />
                 <Suspense fallback={null}>
-                  <Scene
-                    groupRef={groupRef}
-                    bodyMatRef={bodyMat}
-                    bodyColor={initialColor}
-                  />
+                  {modelUrl ? (
+                    <ModelLoader
+                      url={modelUrl}
+                      onReady={onModelReady}
+                      groupRef={groupRef}
+                    />
+                  ) : (
+                    <Scene
+                      groupRef={groupRef}
+                      bodyMatRef={bodyMat}
+                      bodyColor={initialColor}
+                    />
+                  )}
                 </Suspense>
                 <CameraRig view={view} />
                 <OrbitControls makeDefault enablePan={false} />
               </Canvas>
-              <span className="viewport-tag tag-tl mono">PRODUCT / RUNNER-001</span>
-              <span className="viewport-tag tag-tr mono">
-                {COMPONENTS[component]}
+              <span className="viewport-tag tag-tl mono">
+                {modelUrl ? 'MODEL / GLB' : 'PRODUCT / RUNNER-001'}
               </span>
+              <span className="viewport-tag tag-tr mono">{activeLabel}</span>
               <span className="viewport-tag tag-br mono">{view}</span>
+              {dragging && <div className="drop-overlay mono">DROP GLB MODEL</div>}
             </div>
 
             <aside className="mock-panel mock-right">
@@ -268,6 +342,15 @@ export function StudioMock() {
               <button className="cam-btn mono" onClick={reset}>
                 RESET
               </button>
+              <button className="cam-btn mono" onClick={loadSample}>
+                SAMPLE
+              </button>
+              <button
+                className="cam-btn mono"
+                onClick={() => modelFileRef.current?.click()}
+              >
+                LOAD GLB
+              </button>
               <button className="cam-btn mono" onClick={exportConfig}>
                 EXPORT JSON
               </button>
@@ -277,6 +360,17 @@ export function StudioMock() {
               >
                 IMPORT
               </button>
+              <input
+                ref={modelFileRef}
+                type="file"
+                accept=".glb,.gltf"
+                hidden
+                onChange={(e) => {
+                  const f = e.target.files?.[0]
+                  if (f) loadModelFile(f)
+                  e.target.value = ''
+                }}
+              />
               <input
                 ref={fileRef}
                 type="file"
