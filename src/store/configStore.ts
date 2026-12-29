@@ -2,7 +2,23 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
 export type Finish = 'MATTE' | 'SATIN' | 'GLOSS'
-export type CameraView = 'FRONT' | 'SIDE' | 'TOP' | '¾ VIEW'
+export type CameraView =
+  | 'FRONT'
+  | 'BACK'
+  | 'LEFT'
+  | 'RIGHT'
+  | 'SIDE'
+  | 'TOP'
+  | 'BOTTOM'
+  | '¾ VIEW'
+
+/** Per-material surface overrides applied to the active slot. */
+export interface SurfaceProps {
+  roughness: number
+  metalness: number
+  opacity: number
+  emissive: string
+}
 
 export interface ConfigSnapshot {
   component: number
@@ -27,6 +43,8 @@ interface ConfigState extends ConfigSnapshot {
   future: ConfigSnapshot[]
   modelUrl: string | null
   slots: MaterialSlot[]
+  surface: SurfaceProps
+  setSurface: (patch: Partial<SurfaceProps>) => void
   setModelUrl: (url: string | null) => void
   setSlots: (slots: MaterialSlot[]) => void
   setComponent: (i: number) => void
@@ -69,6 +87,9 @@ export const useConfigStore = create<ConfigState>()(
         future: [],
         modelUrl: '/models/boom-box.glb',
         slots: [],
+        surface: { roughness: 0.45, metalness: 0.1, opacity: 1, emissive: '#000000' },
+
+        setSurface: (patch) => set((s) => ({ surface: { ...s.surface, ...patch } })),
 
         setModelUrl: (modelUrl) => set({ modelUrl, slots: [], component: 0 }),
         setSlots: (slots) => set({ slots }),
@@ -118,6 +139,7 @@ export const useConfigStore = create<ConfigState>()(
         color: s.color,
         finish: s.finish,
         view: s.view,
+        surface: s.surface,
       }),
     },
   ),
@@ -138,6 +160,7 @@ export function exportConfig() {
     color: s.color,
     finish: s.finish,
     view: s.view,
+    surface: s.surface,
     exportedAt: new Date().toISOString(),
   }
   const blob = new Blob([JSON.stringify(config, null, 2)], {

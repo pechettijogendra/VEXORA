@@ -7,9 +7,16 @@ import type { MaterialSlot } from '../store/configStore'
 
 export type MaterialRegistry = Map<string, Material[]>
 
+export interface ModelStats {
+  meshes: number
+  materials: number
+  triangles: number
+  dimensions: { x: number; y: number; z: number }
+}
+
 interface ModelLoaderProps {
   url: string
-  onReady: (slots: MaterialSlot[], registry: MaterialRegistry) => void
+  onReady: (slots: MaterialSlot[], registry: MaterialRegistry, stats: ModelStats) => void
   groupRef?: Ref<Group>
 }
 
@@ -37,8 +44,35 @@ export function ModelLoader({ url, onReady, groupRef }: ModelLoaderProps) {
       -1.4 - min.y * scale,
       -center.z * scale,
     )
-    return { scale, offset }
+    return { scale, offset, size }
   }, [object])
+
+  const stats = useMemo<ModelStats>(() => {
+    let meshes = 0
+    let triangles = 0
+    const matUuids = new Set<string>()
+    object.traverse((node) => {
+      const mesh = node as THREE.Mesh
+      if (!mesh.isMesh) return
+      meshes++
+      const geo = mesh.geometry
+      const index = geo?.index
+      const posCount = geo?.attributes?.position?.count ?? 0
+      triangles += Math.floor((index ? index.count : posCount) / 3)
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+      for (const m of mats) if (m) matUuids.add(m.uuid)
+    })
+    return {
+      meshes,
+      materials: matUuids.size,
+      triangles,
+      dimensions: {
+        x: +fit.size.x.toFixed(2),
+        y: +fit.size.y.toFixed(2),
+        z: +fit.size.z.toFixed(2),
+      },
+    }
+  }, [object, fit])
 
   useEffect(() => {
     const registry: MaterialRegistry = new Map()
@@ -64,8 +98,8 @@ export function ModelLoader({ url, onReady, groupRef }: ModelLoaderProps) {
       }
     })
 
-    onReady(slots, registry)
-  }, [object, onReady])
+    onReady(slots, registry, stats)
+  }, [object, onReady, stats])
 
   return (
     <group ref={groupRef} scale={fit.scale} position={fit.offset}>

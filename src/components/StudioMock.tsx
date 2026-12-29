@@ -7,7 +7,7 @@ import type { Group, Material, MeshStandardMaterial } from 'three'
 import { gsap } from '../lib/gsap'
 import { Scene } from './Scene'
 import { ModelLoader } from './ModelLoader'
-import type { MaterialRegistry } from './ModelLoader'
+import type { MaterialRegistry, ModelStats } from './ModelLoader'
 import { Reveal } from './Reveal'
 import {
   useConfigStore,
@@ -16,6 +16,7 @@ import {
   type CameraView,
   type Finish,
   type MaterialSlot,
+  type SurfaceProps,
 } from '../store/configStore'
 import { useAuth } from '../hooks/useAuth'
 import {
@@ -29,16 +30,74 @@ import { validateModelFile } from '../lib/modelValidation'
 const FALLBACK_COMPONENTS = ['MF_UPPER', 'MF_SOLE', 'MF_LACES', 'MF_TONGUE', 'MF_LOGO']
 const SWATCHES = ['#111311', '#F5F5F0', '#A5D66F', '#898D88', '#B4552D']
 const FINISHES: Finish[] = ['MATTE', 'SATIN', 'GLOSS']
-const CAMERAS: CameraView[] = ['FRONT', 'SIDE', 'TOP', '¾ VIEW']
+const CAMERAS: CameraView[] = [
+  'FRONT',
+  'BACK',
+  'LEFT',
+  'RIGHT',
+  'TOP',
+  'BOTTOM',
+  '¾ VIEW',
+]
 const SAMPLE_MODEL = '/models/boom-box.glb'
 const MAX_MODEL_BYTES = 50 * 1024 * 1024 // 50 MB — GLB/GLTF upload limit
 const MAX_CONFIG_BYTES = 1024 * 1024 // 1 MB — JSON config limit
 
 const CAM_POSITIONS: Record<CameraView, [number, number, number]> = {
   FRONT: [0, 0.6, 8],
+  BACK: [0, 0.6, -8],
+  LEFT: [-8, 0.6, 0],
+  RIGHT: [8, 0.6, 0],
   SIDE: [8, 0.6, 0],
   TOP: [0.01, 9, 0.01],
+  BOTTOM: [0.01, -9, 0.01],
   '¾ VIEW': [5.5, 4, 6.5],
+}
+
+/* ---------------- Lighting & environment presets ---------------- */
+
+type LightingPreset = 'SOFT STUDIO' | 'SHOWCASE' | 'DRAMATIC' | 'DAYLIGHT' | 'WARM' | 'HIGH CONTRAST'
+type EnvPreset = 'MIDNIGHT' | 'CARBON' | 'STONE' | 'IVORY'
+
+const LIGHTING_PRESETS: LightingPreset[] = [
+  'SOFT STUDIO',
+  'SHOWCASE',
+  'DRAMATIC',
+  'DAYLIGHT',
+  'WARM',
+  'HIGH CONTRAST',
+]
+
+const LIGHT_RIG: Record<
+  LightingPreset,
+  { ambient: number; key: number; keyColor: string; fill: number; rim: number; rimColor: string }
+> = {
+  'SOFT STUDIO': { ambient: 0.5, key: 1.4, keyColor: '#ffffff', fill: 0.5, rim: 0.4, rimColor: '#A5D66F' },
+  SHOWCASE: { ambient: 0.35, key: 2.0, keyColor: '#ffffff', fill: 0.6, rim: 0.5, rimColor: '#ffffff' },
+  DRAMATIC: { ambient: 0.15, key: 2.4, keyColor: '#ffffff', fill: 0.15, rim: 1.1, rimColor: '#ffffff' },
+  DAYLIGHT: { ambient: 0.7, key: 1.6, keyColor: '#fff4e0', fill: 0.7, rim: 0.3, rimColor: '#fff4e0' },
+  WARM: { ambient: 0.45, key: 1.5, keyColor: '#ffd9a8', fill: 0.45, rim: 0.4, rimColor: '#ffc98a' },
+  'HIGH CONTRAST': { ambient: 0.1, key: 2.8, keyColor: '#ffffff', fill: 0.1, rim: 0.8, rimColor: '#ffffff' },
+}
+
+const ENV_BG: Record<EnvPreset, string> = {
+  MIDNIGHT: '#0c0e0c',
+  CARBON: '#111311',
+  STONE: '#898D88',
+  IVORY: '#F5F5F0',
+}
+
+/** Preset-driven studio light rig — renders inside the Canvas. */
+function LightRig({ preset }: { preset: LightingPreset }) {
+  const l = LIGHT_RIG[preset]
+  return (
+    <>
+      <ambientLight intensity={l.ambient} />
+      <directionalLight position={[4, 6, 4]} intensity={l.key} color={l.keyColor} />
+      <directionalLight position={[-5, 3, -3]} intensity={l.fill} color="#ffffff" />
+      <directionalLight position={[-3, 5, -6]} intensity={l.rim} color={l.rimColor} />
+    </>
+  )
 }
 
 /** GSAP camera preset tweens — runs inside the Canvas. */
@@ -78,13 +137,14 @@ function CameraRig({ view }: { view: CameraView }) {
   return null
 }
 
-export function StudioMock() {
+export function StudioMock({ onSaveRequest }: { onSaveRequest?: () => void } = {}) {
   const component = useConfigStore((s) => s.component)
   const color = useConfigStore((s) => s.color)
   const finish = useConfigStore((s) => s.finish)
   const view = useConfigStore((s) => s.view)
   const modelUrl = useConfigStore((s) => s.modelUrl)
   const slots = useConfigStore((s) => s.slots)
+  const surface = useConfigStore((s) => s.surface)
   const {
     setComponent,
     setColor,
@@ -92,6 +152,7 @@ export function StudioMock() {
     setView,
     setModelUrl,
     setSlots,
+    setSurface,
     reset,
     undo,
     redo,
@@ -107,12 +168,18 @@ export function StudioMock() {
   const [initialColor] = useState(() => useConfigStore.getState().color)
   const [dragging, setDragging] = useState(false)
   const [cloudMsg, setCloudMsg] = useState('')
+  const [stats, setStats] = useState<ModelStats | null>(null)
+  const [lighting, setLighting] = useState<LightingPreset>('SOFT STUDIO')
+  const [env, setEnv] = useState<EnvPreset>('CARBON')
+  const [autoRotate, setAutoRotate] = useState(false)
+  const [showShadows, setShowShadows] = useState(true)
   const { user, signInWithGoogle } = useAuth()
 
   const onModelReady = useCallback(
-    (newSlots: MaterialSlot[], registry: MaterialRegistry) => {
+    (newSlots: MaterialSlot[], registry: MaterialRegistry, modelStats: ModelStats) => {
       registryRef.current = registry
       setSlots(newSlots)
+      setStats(modelStats)
     },
     [setSlots],
   )
@@ -170,6 +237,66 @@ export function StudioMock() {
       { x: 1, y: 1, z: 1 },
       { x: 1.04, y: 1.04, z: 1.04, duration: 0.18, yoyo: true, repeat: 1, ease: 'power2.out' },
     )
+  }
+
+  /** Apply surface overrides (roughness/metalness/opacity/emissive). */
+  const applySurface = (patch: Partial<SurfaceProps>) => {
+    setSurface(patch)
+    const next = { ...useConfigStore.getState().surface, ...patch }
+    const emissive = new THREE.Color(next.emissive)
+    for (const mat of activeMaterials()) {
+      const m = mat as unknown as Record<string, unknown>
+      if ('roughness' in m) gsap.to(m, { roughness: next.roughness, duration: 0.4 })
+      if ('metalness' in m) gsap.to(m, { metalness: next.metalness, duration: 0.4 })
+      if ('opacity' in m) {
+        ;(mat as { transparent: boolean }).transparent = next.opacity < 1
+        gsap.to(m, { opacity: next.opacity, duration: 0.4 })
+      }
+      if ('emissive' in m && 'emissiveIntensity' in m) {
+        const e = (m.emissive as THREE.Color) ?? new THREE.Color()
+        gsap.to(e, { r: emissive.r, g: emissive.g, b: emissive.b, duration: 0.4 })
+        ;(m as { emissiveIntensity: number }).emissiveIntensity =
+          next.emissive === '#000000' ? 0 : 1
+      }
+    }
+  }
+
+  // Re-apply surface props when the active slot changes
+  useEffect(() => {
+    const s = useConfigStore.getState().surface
+    for (const mat of activeMaterials()) {
+      const m = mat as unknown as Record<string, unknown>
+      if ('roughness' in m) (m as { roughness: number }).roughness = s.roughness
+      if ('metalness' in m) (m as { metalness: number }).metalness = s.metalness
+      if ('opacity' in m) {
+        ;(mat as { transparent: boolean }).transparent = s.opacity < 1
+        ;(m as { opacity: number }).opacity = s.opacity
+      }
+      if ('emissive' in m) {
+        const e = m.emissive as THREE.Color | undefined
+        e?.set(s.emissive)
+        if ('emissiveIntensity' in m) {
+          ;(m as { emissiveIntensity: number }).emissiveIntensity =
+            s.emissive === '#000000' ? 0 : 1
+        }
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [component, slots])
+
+  // PNG export — capture the viewport canvas
+  const exportPng = () => {
+    const canvas = mockRef.current?.querySelector('canvas')
+    if (!canvas) return
+    canvas.toBlob((blob) => {
+      if (!blob) return
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = 'vexora-render.png'
+      a.click()
+      URL.revokeObjectURL(url)
+    }, 'image/png')
   }
 
   // GLB loading: sample model or user file (drag & drop / file picker).
@@ -266,17 +393,28 @@ export function StudioMock() {
     }
   }
 
-  // Keyboard: Ctrl/Cmd+Z undo, Ctrl/Cmd+Shift+Z or Ctrl+Y redo
+  // Keyboard shortcuts — ignored while typing in inputs
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey)) return
-      const k = e.key.toLowerCase()
-      if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo() }
-      else if ((k === 'z' && e.shiftKey) || k === 'y') { e.preventDefault(); redo() }
+      const tag = (e.target as HTMLElement)?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+      if (e.ctrlKey || e.metaKey) {
+        const k = e.key.toLowerCase()
+        if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo() }
+        else if ((k === 'z' && e.shiftKey) || k === 'y') { e.preventDefault(); redo() }
+        else if (k === 's') {
+          e.preventDefault()
+          if (onSaveRequest) onSaveRequest()
+          else exportConfig()
+        }
+        return
+      }
+      if (e.key === 'f' || e.key === 'F') setView('¾ VIEW')
+      else if (e.key === 'r' || e.key === 'R') reset()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [undo, redo])
+  }, [undo, redo, reset, setView, onSaveRequest])
 
   // Side panels slide in with ScrollTrigger
   useEffect(() => {
@@ -333,6 +471,17 @@ export function StudioMock() {
                   {c}
                 </button>
               ))}
+              {stats && (
+                <div className="model-stats mono">
+                  <p className="panel-label mono">MODEL INFO</p>
+                  <span>{stats.meshes} MESHES</span>
+                  <span>{stats.triangles.toLocaleString()} TRIS</span>
+                  <span>{stats.materials} MATERIALS</span>
+                  <span>
+                    {stats.dimensions.x}×{stats.dimensions.y}×{stats.dimensions.z}
+                  </span>
+                </div>
+              )}
             </aside>
 
             <div
@@ -354,7 +503,11 @@ export function StudioMock() {
                 // preserveDrawingBuffer lets the editor capture thumbnails
                 gl={{ preserveDrawingBuffer: true }}
               >
-                <color attach="background" args={['#111311']} />
+                <color attach="background" args={[ENV_BG[env]]} />
+                {env === 'MIDNIGHT' && (
+                  <fog attach="fog" args={['#0c0e0c', 14, 26]} />
+                )}
+                <LightRig preset={lighting} />
                 <Suspense fallback={null}>
                   {modelUrl ? (
                     <ModelLoader
@@ -370,7 +523,7 @@ export function StudioMock() {
                     />
                   )}
                 </Suspense>
-                {modelUrl && (
+                {modelUrl && showShadows && (
                   <ContactShadows
                     position={[0, -1.42, 0]}
                     opacity={0.5}
@@ -381,7 +534,12 @@ export function StudioMock() {
                   />
                 )}
                 <CameraRig view={view} />
-                <OrbitControls makeDefault enablePan={false} />
+                <OrbitControls
+                  makeDefault
+                  enablePan={false}
+                  autoRotate={autoRotate}
+                  autoRotateSpeed={0.8}
+                />
               </Canvas>
               <span className="viewport-tag tag-tl mono">
                 {modelUrl ? 'MODEL / GLB' : 'PRODUCT / RUNNER-001'}
@@ -428,6 +586,80 @@ export function StudioMock() {
                   </button>
                 ))}
               </div>
+
+              <p className="panel-label mono">SURFACE</p>
+              <div className="sliders">
+                <label className="slider-row">
+                  <span className="mono">ROUGH {surface.roughness.toFixed(2)}</span>
+                  <input
+                    type="range" min={0} max={1} step={0.01}
+                    value={surface.roughness}
+                    onChange={(e) => applySurface({ roughness: +e.target.value })}
+                  />
+                </label>
+                <label className="slider-row">
+                  <span className="mono">METAL {surface.metalness.toFixed(2)}</span>
+                  <input
+                    type="range" min={0} max={1} step={0.01}
+                    value={surface.metalness}
+                    onChange={(e) => applySurface({ metalness: +e.target.value })}
+                  />
+                </label>
+                <label className="slider-row">
+                  <span className="mono">OPACITY {surface.opacity.toFixed(2)}</span>
+                  <input
+                    type="range" min={0.05} max={1} step={0.01}
+                    value={surface.opacity}
+                    onChange={(e) => applySurface({ opacity: +e.target.value })}
+                  />
+                </label>
+                <label className="slider-row">
+                  <span className="mono">EMISSIVE</span>
+                  <input
+                    type="color"
+                    value={surface.emissive}
+                    onChange={(e) => applySurface({ emissive: e.target.value })}
+                  />
+                </label>
+              </div>
+
+              <p className="panel-label mono">LIGHTING</p>
+              <div className="finishes">
+                {LIGHTING_PRESETS.map((l) => (
+                  <button
+                    key={l}
+                    onClick={() => setLighting(l)}
+                    className={`panel-item mono ${lighting === l ? 'active' : ''}`}
+                  >
+                    {l}
+                  </button>
+                ))}
+              </div>
+
+              <p className="panel-label mono">ENVIRONMENT</p>
+              <div className="finishes">
+                {(Object.keys(ENV_BG) as EnvPreset[]).map((p) => (
+                  <button
+                    key={p}
+                    onClick={() => setEnv(p)}
+                    className={`panel-item mono ${env === p ? 'active' : ''}`}
+                  >
+                    {p}
+                  </button>
+                ))}
+                <button
+                  onClick={() => setShowShadows((v) => !v)}
+                  className={`panel-item mono ${showShadows ? 'active' : ''}`}
+                >
+                  SHADOWS {showShadows ? 'ON' : 'OFF'}
+                </button>
+                <button
+                  onClick={() => setAutoRotate((v) => !v)}
+                  className={`panel-item mono ${autoRotate ? 'active' : ''}`}
+                >
+                  ROTATE {autoRotate ? 'ON' : 'OFF'}
+                </button>
+              </div>
             </aside>
           </div>
           <div className="mock-bar mock-bottom">
@@ -461,6 +693,9 @@ export function StudioMock() {
               </button>
               <button className="cam-btn mono" onClick={exportConfig}>
                 EXPORT JSON
+              </button>
+              <button className="cam-btn mono accent" onClick={exportPng}>
+                EXPORT PNG
               </button>
               <button className="cam-btn mono accent" onClick={saveCloud}>
                 CLOUD SAVE

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
 import { getProject, updateProject, type Project } from '../lib/db'
@@ -11,7 +11,8 @@ export function EditorPage() {
   const { user } = useAuth()
   const [project, setProject] = useState<Project | null>(null)
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading')
-  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle')
+  const [saveState, setSaveState] = useState<'idle' | 'dirty' | 'saving' | 'saved' | 'error'>('idle')
+  const [lastSaved, setLastSaved] = useState<Date | null>(null)
   const [name, setName] = useState('')
   const hydrated = useRef(false)
 
@@ -37,6 +38,17 @@ export function EditorPage() {
           view: typeof cfg.view === 'string' ? (cfg.view as never) : undefined,
         })
         store.setModelUrl(p.model_url ?? null)
+        const surf = cfg.surface as Record<string, unknown> | undefined
+        if (surf && typeof surf === 'object') {
+          useConfigStore.setState({
+            surface: {
+              roughness: typeof surf.roughness === 'number' ? surf.roughness : 0.45,
+              metalness: typeof surf.metalness === 'number' ? surf.metalness : 0.1,
+              opacity: typeof surf.opacity === 'number' ? surf.opacity : 1,
+              emissive: typeof surf.emissive === 'string' ? surf.emissive : '#000000',
+            },
+          })
+        }
         setState('ready')
       } catch {
         setState('error')
@@ -44,32 +56,43 @@ export function EditorPage() {
     })()
   }, [projectId, user])
 
-  // Autosave: debounce store changes → projects.configuration / model_url
+  // Autosave: debounce store changes → projects.configuration / model_url.
+  // States: dirty (unsaved changes) → saving → saved | error (with retry).
+  const saveNow = useCallback(async () => {
+    if (!project) return
+    setSaveState('saving')
+    const s = useConfigStore.getState()
+    try {
+      await updateProject(project.id, {
+        configuration: {
+          component: s.component,
+          color: s.color,
+          finish: s.finish,
+          view: s.view,
+          surface: s.surface,
+        },
+        model_url: s.modelUrl,
+      })
+      setSaveState('saved')
+      setLastSaved(new Date())
+    } catch {
+      setSaveState('error')
+    }
+  }, [project])
+
   useEffect(() => {
     if (state !== 'ready' || !project) return
     let timer = 0
-    const unsub = useConfigStore.subscribe((s) => {
+    const unsub = useConfigStore.subscribe(() => {
+      setSaveState('dirty')
       window.clearTimeout(timer)
-      timer = window.setTimeout(() => {
-        setSaveState('saving')
-        void updateProject(project.id, {
-          configuration: {
-            component: s.component,
-            color: s.color,
-            finish: s.finish,
-            view: s.view,
-          },
-          model_url: s.modelUrl,
-        })
-          .then(() => setSaveState('saved'))
-          .catch(() => setSaveState('idle'))
-      }, 1200)
+      timer = window.setTimeout(() => void saveNow(), 1200)
     })
     return () => {
       window.clearTimeout(timer)
       unsub()
     }
-  }, [state, project])
+  }, [state, project, saveNow])
 
   // Capture the viewport canvas → private storage → projects.thumbnail_url
   const captureThumb = () => {
@@ -89,6 +112,8 @@ export function EditorPage() {
       })()
     }, 'image/png')
   }
+
+  const handleSaveRequest = useCallback(() => void saveNow(), [saveNow])
 
   const commitName = () => {
     const trimmed = name.trim()
@@ -136,15 +161,24 @@ export function EditorPage() {
           {saveState === 'saving'
             ? 'SAVING…'
             : saveState === 'saved'
-              ? 'SAVED'
-              : 'READY'}
+              ? `SAVED ${lastSaved ? lastSaved.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}`
+              : saveState === 'dirty'
+                ? 'UNSAVED CHANGES'
+                : saveState === 'error'
+                  ? 'SAVE FAILED'
+                  : 'READY'}
         </span>
+        {saveState === 'error' && (
+          <button className="mini-btn" onClick={() => void saveNow()}>
+            RETRY
+          </button>
+        )}
         <button className="mini-btn" onClick={captureThumb} title="Save viewport as project thumbnail">
           THUMB
         </button>
       </header>
       <div className="editor-body">
-        <StudioMock />
+        <StudioMock onSaveRequest={handleSaveRequest} />
       </div>
     </div>
   )
