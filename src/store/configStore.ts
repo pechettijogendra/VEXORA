@@ -96,6 +96,14 @@ export type TextureKind = 'map' | 'roughnessMap' | 'metalnessMap' | 'normalMap'
 /** Portable texture refs per slot: `tex:<storage-path>` or blob:/http URL. */
 export type SlotTextures = Partial<Record<TextureKind, string>>
 
+/** A user-saved camera position + orbit target (Camera Studio). */
+export interface SavedView {
+  id: string
+  name: string
+  position: [number, number, number]
+  target: [number, number, number]
+}
+
 interface ConfigState extends ConfigSnapshot {
   past: HistoryState[]
   future: HistoryState[]
@@ -129,6 +137,9 @@ interface ConfigState extends ConfigSnapshot {
   applyLook: (look: LookSnapshot) => void
   slotTextures: Record<string, SlotTextures>
   setSlotTexture: (slotId: string, kind: TextureKind, ref: string | null) => void
+  savedViews: SavedView[]
+  saveView: (name: string, position: [number, number, number], target: [number, number, number]) => void
+  deleteView: (id: string) => void
   setModelUrl: (url: string | null) => void
   setSlots: (slots: MaterialSlot[]) => void
   setComponent: (i: number) => void
@@ -234,6 +245,19 @@ export const useConfigStore = create<ConfigState>()(
         materialPresets: [],
         variants: [],
         slotTextures: {},
+        savedViews: [],
+
+        saveView: (name, position, target) => {
+          const v: SavedView = {
+            id: crypto.randomUUID(),
+            name: name.trim() || 'VIEW',
+            position: [...position] as [number, number, number],
+            target: [...target] as [number, number, number],
+          }
+          set((s) => ({ savedViews: [...s.savedViews, v].slice(-16) }))
+        },
+        deleteView: (id) =>
+          set((s) => ({ savedViews: s.savedViews.filter((v) => v.id !== id) })),
 
         setSlotTexture: (slotId, kind, ref) => {
           const next: Record<string, SlotTextures> = {
@@ -381,6 +405,7 @@ export const useConfigStore = create<ConfigState>()(
         materialPresets: s.materialPresets,
         variants: s.variants,
         slotTextures: s.slotTextures,
+        savedViews: s.savedViews,
       }),
     },
   ),
@@ -413,6 +438,7 @@ export function exportConfig() {
     materialPresets: s.materialPresets,
     variants: s.variants,
     slotTextures: s.slotTextures,
+    savedViews: s.savedViews,
     modelUrl: s.modelUrl?.startsWith('blob:') ? null : s.modelUrl,
     exportedAt: new Date().toISOString(),
     schemaVersion: 1,

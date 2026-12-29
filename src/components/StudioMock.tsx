@@ -26,6 +26,7 @@ import {
   type NodeTransform,
   type Quality,
   type SurfaceProps,
+  type SavedView,
   type TextureKind,
 } from '../store/configStore'
 import { useAuth } from '../hooks/useAuth'
@@ -38,6 +39,7 @@ import { parseConfig } from '../lib/configSchema'
 import { validateModelFile } from '../lib/modelValidation'
 import { ErrorBoundary, webgl2Available } from './ErrorBoundary'
 import { Modal } from './Modal'
+import JSZip from 'jszip'
 import {
   listModels,
   modelSignedUrl,
@@ -205,6 +207,127 @@ function StudioEnvironment({ intensity }: { intensity: number }) {
   return null
 }
 
+/** Exposes camera pose + smooth apply to UI outside the Canvas. */
+interface CameraApi {
+  getPose: () => { position: [number, number, number]; target: [number, number, number] }
+  applyPose: (
+    position: [number, number, number],
+    target: [number, number, number],
+  ) => void
+}
+
+function CameraBridge({ api }: { api: { current: CameraApi | null } }) {
+  const camera = useThree((s) => s.camera)
+  const controls = useThree((s) => s.controls) as OrbitControlsImpl | null
+  useEffect(() => {
+    api.current = {
+      getPose: () => ({
+        position: [camera.position.x, camera.position.y, camera.position.z],
+        target: controls
+          ? [controls.target.x, controls.target.y, controls.target.z]
+          : [0, 0.4, 0],
+      }),
+      applyPose: (position, target) => {
+        gsap.to(camera.position, {
+          x: position[0],
+          y: position[1],
+          z: position[2],
+          duration: 1.2,
+          ease: 'power3.inOut',
+        })
+        if (controls) {
+          gsap.to(controls.target, {
+            x: target[0],
+            y: target[1],
+            z: target[2],
+            duration: 1.2,
+            ease: 'power3.inOut',
+            onUpdate: () => controls.update(),
+          })
+        }
+      },
+    }
+    return () => {
+      api.current = null
+    }
+  }, [camera, controls, api])
+  return null
+}
+
+interface Pose {
+  name: string
+  position: [number, number, number]
+  target: [number, number, number]
+}
+
+interface BatchJob {
+  views: Pose[]
+  onDone: (results: { name: string; blob: Blob }[]) => void
+}
+
+const waitFrames = (n: number) =>
+  new Promise<void>((resolve) => {
+    let left = n
+    const tick = () => {
+      left -= 1
+      if (left <= 0) resolve()
+      else requestAnimationFrame(tick)
+    }
+    requestAnimationFrame(tick)
+  })
+
+/** Renders each pose to a PNG blob — runs inside the Canvas. */
+function BatchRenderer({ job }: { job: BatchJob | null }) {
+  const camera = useThree((s) => s.camera)
+  const controls = useThree((s) => s.controls) as OrbitControlsImpl | null
+  const gl = useThree((s) => s.gl)
+  const jobRef = useRef<BatchJob | null>(null)
+  jobRef.current = job
+
+  useEffect(() => {
+    const j = jobRef.current
+    if (!j) return
+    let cancelled = false
+    const prevEnabled = controls?.enabled ?? true
+    const prevAuto = controls?.autoRotate ?? false
+    if (controls) {
+      controls.enabled = false
+      controls.autoRotate = false
+    }
+    void (async () => {
+      const results: { name: string; blob: Blob }[] = []
+      try {
+        for (const v of j.views) {
+          if (cancelled) break
+          camera.position.set(v.position[0], v.position[1], v.position[2])
+          if (controls) {
+            controls.target.set(v.target[0], v.target[1], v.target[2])
+            controls.update()
+          }
+          await waitFrames(3)
+          const blob = await new Promise<Blob | null>((res) =>
+            gl.domElement.toBlob(res, 'image/png'),
+          )
+          if (blob) results.push({ name: v.name, blob })
+        }
+      } finally {
+        if (controls) {
+          controls.enabled = prevEnabled
+          controls.autoRotate = prevAuto
+        }
+        if (!cancelled) j.onDone(results)
+      }
+    })()
+    return () => {
+      cancelled = true
+      if (controls) controls.enabled = prevEnabled
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [job])
+
+  return null
+}
+
 /** Loading overlay driven by drei's shared progress store. */
 function LoadProgress() {
   const { active, progress } = useProgress()
@@ -282,6 +405,7 @@ export function StudioMock({
   const materialPresets = useConfigStore((s) => s.materialPresets)
   const variants = useConfigStore((s) => s.variants)
   const slotTextures = useConfigStore((s) => s.slotTextures)
+  const savedViews = useConfigStore((s) => s.savedViews)
   const {
     setComponent,
     setColor,
@@ -304,6 +428,8 @@ export function StudioMock({
     deleteVariant,
     applyLook,
     setSlotTexture,
+    saveView,
+    deleteView,
     reset,
     undo,
     redo,
@@ -341,6 +467,13 @@ export function StudioMock({
   const [variantName, setVariantName] = useState('')
   const [texKind, setTexKind] = useState<TextureKind>('map')
   const texInputRef = useRef<HTMLInputElement>(null)
+  const camApi = useRef<CameraApi | null>(null)
+  const recRef = useRef<MediaRecorder | null>(null)
+  const [viewsOpen, setViewsOpen] = useState(false)
+  const [viewName, setViewName] = useState('')
+  const [batchJob, setBatchJob] = useState<BatchJob | null>(null)
+  const [rendering, setRendering] = useState(false)
+  const [recording, setRecording] = useState(false)
   // Signed texture URLs cached ~50 min (they live 1h); blob:/http pass through
   const texCache = useRef(new Map<string, { url: string; at: number }>())
   const [texTick, setTexTick] = useState(0)
@@ -708,6 +841,108 @@ export function StudioMock({
     }, 'image/png')
   }
 
+  /* ---------- Camera Studio / Batch Render / Turntable ---------- */
+
+  const saveCurrentView = () => {
+    const pose = camApi.current?.getPose()
+    if (!pose || !viewName.trim()) return
+    saveView(viewName, pose.position, pose.target)
+    setViewName('')
+  }
+
+  const applySavedView = (v: SavedView) => {
+    camApi.current?.applyPose(v.position, v.target)
+    setViewsOpen(false)
+  }
+
+  const runBatchRender = () => {
+    if (rendering) return
+    const views: Pose[] = [
+      ...CAMERAS.map((c) => ({
+        name: c,
+        position: CAM_POSITIONS[c],
+        target: [0, 0.4, 0] as [number, number, number],
+      })),
+      ...savedViews.map((v) => ({
+        name: `saved-${v.name}`,
+        position: v.position,
+        target: v.target,
+      })),
+    ]
+    setRendering(true)
+    setBatchJob({
+      views,
+      onDone: (results) => {
+        setRendering(false)
+        setBatchJob(null)
+        void (async () => {
+          const zip = new JSZip()
+          for (const r of results) {
+            zip.file(
+              `${r.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.png`,
+              r.blob,
+            )
+          }
+          const blob = await zip.generateAsync({ type: 'blob' })
+          const url = URL.createObjectURL(blob)
+          const a = document.createElement('a')
+          a.href = url
+          a.download = 'vexora-renders.zip'
+          a.click()
+          URL.revokeObjectURL(url)
+          setCloudMsg(`${results.length} RENDERS → ZIP`)
+        })()
+      },
+    })
+  }
+
+  const toggleTurntable = () => {
+    if (recording) {
+      recRef.current?.stop()
+      return
+    }
+    const canvas = mockRef.current?.querySelector('canvas')
+    if (!canvas || typeof MediaRecorder === 'undefined') {
+      setCloudMsg('RECORDER UNAVAILABLE')
+      return
+    }
+    setAutoRotate(true)
+    const stream = canvas.captureStream(30)
+    const mime = [
+      'video/webm;codecs=vp9',
+      'video/webm;codecs=vp8',
+      'video/webm',
+    ].find((m) => MediaRecorder.isTypeSupported(m))
+    const rec = new MediaRecorder(
+      stream,
+      mime ? { mimeType: mime, videoBitsPerSecond: 8_000_000 } : undefined,
+    )
+    const chunks: Blob[] = []
+    rec.ondataavailable = (e) => {
+      if (e.data.size) chunks.push(e.data)
+    }
+    rec.onstop = () => {
+      const blob = new Blob(chunks, { type: 'video/webm' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = 'vexora-turntable.webm'
+      a.click()
+      URL.revokeObjectURL(url)
+      stream.getTracks().forEach((t) => t.stop())
+      setRecording(false)
+      setAutoRotate(false)
+      setCloudMsg('TURN TABLE EXPORTED')
+    }
+    rec.start()
+    recRef.current = rec
+    setRecording(true)
+    setCloudMsg('RECORDING 6S…')
+    window.setTimeout(() => {
+      if (rec.state !== 'inactive') rec.stop()
+    }, 6000)
+  }
+
   // GLB loading: sample model or user file (drag & drop / file picker).
   // Uploaded files are untrusted — size cap + deep structural validation,
   // never trust the extension alone.
@@ -1010,6 +1245,8 @@ export function StudioMock({
                       />
                     )}
                     <CameraRig view={view} />
+                    <CameraBridge api={camApi} />
+                    <BatchRenderer job={batchJob} />
                     <OrbitControls
                       makeDefault
                       enablePan={false}
@@ -1510,6 +1747,26 @@ export function StudioMock({
               <button className="cam-btn mono accent" onClick={exportPng}>
                 EXPORT PNG
               </button>
+              {!readOnly && (
+                <>
+                  <button className="cam-btn mono" onClick={() => setViewsOpen(true)}>
+                    VIEWS
+                  </button>
+                  <button
+                    className="cam-btn mono"
+                    onClick={runBatchRender}
+                    disabled={rendering}
+                  >
+                    {rendering ? 'RENDERING…' : 'BATCH'}
+                  </button>
+                  <button
+                    className="cam-btn mono accent"
+                    onClick={toggleTurntable}
+                  >
+                    {recording ? '■ STOP' : 'TURNTABLE'}
+                  </button>
+                </>
+              )}
               <button className="cam-btn mono accent" onClick={saveCloud}>
                 CLOUD SAVE
               </button>
@@ -1549,6 +1806,51 @@ export function StudioMock({
           </div>
         </div>
       </Reveal>
+
+      {viewsOpen && (
+        <Modal title="Saved camera views" onClose={() => setViewsOpen(false)}>
+          <div className="preset-save">
+            <input
+              className="preset-input mono"
+              placeholder="VIEW NAME"
+              value={viewName}
+              onChange={(e) => setViewName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') saveCurrentView()
+              }}
+            />
+            <button
+              className="cam-btn mono"
+              disabled={!viewName.trim()}
+              onClick={saveCurrentView}
+            >
+              SAVE
+            </button>
+          </div>
+          <p className="mono preset-empty">
+            ORBIT TO A POSITION, NAME IT, SAVE — INCLUDED IN BATCH RENDERS
+          </p>
+          <div className="preset-list">
+            {savedViews.map((v) => (
+              <div key={v.id} className="preset-row">
+                <button className="panel-item mono" onClick={() => applySavedView(v)}>
+                  {v.name.toUpperCase()}
+                </button>
+                <button
+                  className="preset-del mono"
+                  aria-label={`Delete view ${v.name}`}
+                  onClick={() => deleteView(v.id)}
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+            {savedViews.length === 0 && (
+              <p className="mono preset-empty">NO SAVED VIEWS</p>
+            )}
+          </div>
+        </Modal>
+      )}
 
       {assetsOpen && (
         <Modal title="My assets" onClose={() => setAssetsOpen(false)}>
