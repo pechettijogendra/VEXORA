@@ -646,11 +646,6 @@
   min-height: 44px;
   padding: 6px 20px;
   overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.mock-bottom::-webkit-scrollbar {
-  display: none;
 }
 
 .mock-bottom .cam-btn {
@@ -836,11 +831,13 @@ img {
   max-width: 100%;
 }
 
-/* ---------- Animated scrollbars (global) ---------- */
+/* ---------- Animated scrollbars (global) ----------
+   Bars stay hidden until you hover the scrollable element, then fade
+   in as a lime gradient with a continuous sheen sweep. */
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--lime) 45%, transparent) transparent;
+  scrollbar-color: color-mix(in srgb, var(--lime) 35%, transparent) transparent;
 }
 
 *::-webkit-scrollbar {
@@ -853,6 +850,20 @@ img {
 }
 
 *::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--lime) 30%, transparent);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease;
+}
+
+/* Reveal the full animated bar when the scrollable element is hovered
+   or the thumb itself is dragged. */
+*:hover::-webkit-scrollbar-thumb,
+*::-webkit-scrollbar-thumb:hover,
+*::-webkit-scrollbar-thumb:active {
   background: linear-gradient(
     180deg,
     color-mix(in srgb, var(--lime) 85%, white) 0%,
@@ -860,13 +871,11 @@ img {
     color-mix(in srgb, var(--lime) 55%, black) 100%
   );
   background-size: 100% 220%;
-  border-radius: 999px;
-  border: 2px solid var(--carbon);
+  border-color: var(--carbon);
   animation: scrollbar-sheen 2.8s linear infinite;
 }
 
 *::-webkit-scrollbar-thumb:hover {
-  background: var(--lime);
   animation-play-state: paused;
 }
 
@@ -887,6 +896,19 @@ img {
   *::-webkit-scrollbar-thumb {
     animation: none;
   }
+}
+
+/* The nav bar never shows a scrollbar — it doesn't scroll. */
+.nav,
+.nav * {
+  scrollbar-width: none;
+}
+
+.nav::-webkit-scrollbar,
+.nav *::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 /* Dense panels keep a slimmer bar */
