@@ -123,6 +123,13 @@ export const useConfigStore = create<ConfigState>()(
   ),
 )
 
+/** Clear private client-side state on sign-out (persisted config + blob URLs). */
+export function clearPersistedConfig() {
+  const s = useConfigStore.getState()
+  if (s.modelUrl?.startsWith('blob:')) URL.revokeObjectURL(s.modelUrl)
+  localStorage.removeItem('vexora-config')
+}
+
 export function exportConfig() {
   const s = useConfigStore.getState()
   const config = {

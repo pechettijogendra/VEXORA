@@ -24,6 +24,7 @@ import {
   downloadConfig,
 } from '../lib/supabase'
 import { parseConfig } from '../lib/configSchema'
+import { validateModelFile } from '../lib/modelValidation'
 
 const FALLBACK_COMPONENTS = ['MF_UPPER', 'MF_SOLE', 'MF_LACES', 'MF_TONGUE', 'MF_LOGO']
 const SWATCHES = ['#111311', '#F5F5F0', '#A5D66F', '#898D88', '#B4552D']
@@ -172,21 +173,17 @@ export function StudioMock() {
   }
 
   // GLB loading: sample model or user file (drag & drop / file picker).
-  // Uploaded files are untrusted — validate size and magic bytes, never
-  // trust the extension alone.
+  // Uploaded files are untrusted — size cap + deep structural validation,
+  // never trust the extension alone.
   const loadModelFile = async (file: File) => {
     if (!/\.(glb|gltf)$/i.test(file.name)) return
     if (file.size === 0 || file.size > MAX_MODEL_BYTES) {
       setCloudMsg('MODEL MUST BE 1B–50MB')
       return
     }
-    const isGlb = /\.glb$/i.test(file.name)
-    const head = new Uint8Array(await file.slice(0, 4).arrayBuffer())
-    // GLB binary header magic: 'glTF' = 0x67 0x6C 0x54 0x46
-    const glbMagic =
-      head[0] === 0x67 && head[1] === 0x6c && head[2] === 0x54 && head[3] === 0x46
-    if (isGlb !== glbMagic) {
-      setCloudMsg('INVALID MODEL — EXPECTED GLB/GLTF')
+    const v = await validateModelFile(file)
+    if (!v.ok) {
+      setCloudMsg(v.reason ?? 'INVALID MODEL FILE')
       return
     }
     const current = useConfigStore.getState().modelUrl
@@ -352,7 +349,11 @@ export function StudioMock() {
                 if (f) void loadModelFile(f)
               }}
             >
-              <Canvas camera={{ position: [5.5, 4, 6.5], fov: 40 }}>
+              <Canvas
+                camera={{ position: [5.5, 4, 6.5], fov: 40 }}
+                // preserveDrawingBuffer lets the editor capture thumbnails
+                gl={{ preserveDrawingBuffer: true }}
+              >
                 <color attach="background" args={['#111311']} />
                 <Suspense fallback={null}>
                   {modelUrl ? (

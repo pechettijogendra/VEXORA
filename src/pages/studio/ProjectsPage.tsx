@@ -5,11 +5,15 @@ import { useProjects } from '../../hooks/useProjects'
 import { ProjectCard } from '../../components/ProjectCard'
 import { Modal } from '../../components/Modal'
 import { updateProject, deleteProject, type Project } from '../../lib/db'
+import { useThumbnails } from '../../hooks/useThumbnails'
+import { rateLimit } from '../../lib/rateLimit'
+import { ASSETS_BUCKET, deleteStorageObject } from '../../lib/supabase'
 
 export function ProjectsPage() {
   const { user } = useAuth()
   const navigate = useNavigate()
   const { projects, loading, refresh } = useProjects(user?.id)
+  const thumbs = useThumbnails(projects)
   const [renaming, setRenaming] = useState<Project | null>(null)
   const [renameValue, setRenameValue] = useState('')
   const [deleting, setDeleting] = useState<Project | null>(null)
@@ -23,9 +27,20 @@ export function ProjectsPage() {
 
   const doDelete = async () => {
     if (!deleting) return
-    await deleteProject(deleting.id)
-    setDeleting(null)
-    void refresh()
+    if (!rateLimit(`project-delete-${user?.id}`, 10)) {
+      setDeleting(null)
+      return
+    }
+    try {
+      await deleteProject(deleting.id)
+      // Controlled asset cleanup: remove the project's stored thumbnail
+      if (deleting.thumbnail_url) {
+        await deleteStorageObject(ASSETS_BUCKET, deleting.thumbnail_url).catch(() => {})
+      }
+    } finally {
+      setDeleting(null)
+      void refresh()
+    }
   }
 
   return (
@@ -63,6 +78,7 @@ export function ProjectsPage() {
             <ProjectCard
               key={p.id}
               project={p}
+              thumbUrl={thumbs[p.id]}
               onOpen={(pr) => navigate(`/editor/${pr.id}`)}
               onRename={(pr) => { setRenaming(pr); setRenameValue(pr.name) }}
               onDelete={setDeleting}

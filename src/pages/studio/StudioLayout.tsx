@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../hooks/useAuth'
-import { useConfigStore } from '../../store/configStore'
+import { clearPersistedConfig } from '../../store/configStore'
 
 const NAV = [
   { to: '/studio', label: 'OVERVIEW', end: true },
@@ -20,9 +20,7 @@ export function StudioLayout() {
   // Sign-out must clear application-level private state: persisted
   // configurator data and any live blob: model URLs.
   const handleSignOut = () => {
-    const s = useConfigStore.getState()
-    if (s.modelUrl?.startsWith('blob:')) URL.revokeObjectURL(s.modelUrl)
-    localStorage.removeItem('vexora-config')
+    clearPersistedConfig()
     setMenuOpen(false)
     signOut()
     navigate('/')

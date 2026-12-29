@@ -136,7 +136,7 @@ export async function createProject(
 
 export async function updateProject(
   id: string,
-  patch: Partial<ProjectInput>,
+  patch: Partial<ProjectInput> & { thumbnail_url?: string | null },
 ): Promise<Project> {
   const { data, error } = await client()
     .from('projects')
@@ -150,5 +150,13 @@ export async function updateProject(
 
 export async function deleteProject(id: string): Promise<void> {
   const { error } = await client().from('projects').delete().eq('id', id)
+  if (error) throw error
+}
+
+/* ---------------- Account ---------------- */
+
+/** Permanently delete the caller's account (auth.users row + cascades). */
+export async function deleteOwnAccount(): Promise<void> {
+  const { error } = await client().rpc('delete_own_account')
   if (error) throw error
 }

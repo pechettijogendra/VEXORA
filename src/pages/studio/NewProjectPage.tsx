@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../hooks/useAuth'
 import { createProject } from '../../lib/db'
+import { rateLimit } from '../../lib/rateLimit'
 
 const MODELS = [
   { url: '/models/boom-box.glb', label: 'BoomBox — GLB' },
@@ -21,6 +22,10 @@ export function NewProjectPage() {
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     if (!user) return
+    if (!rateLimit(`project-create-${user.id}`, 10)) {
+      setError('Too many requests — please wait a minute')
+      return
+    }
     setSaving(true)
     setError('')
     try {

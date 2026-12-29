@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
 import { getProject, updateProject, type Project } from '../lib/db'
+import { uploadThumbnail } from '../lib/supabase'
 import { useConfigStore } from '../store/configStore'
 import { StudioMock } from '../components/StudioMock'
 
@@ -70,6 +71,25 @@ export function EditorPage() {
     }
   }, [state, project])
 
+  // Capture the viewport canvas → private storage → projects.thumbnail_url
+  const captureThumb = () => {
+    if (!user || !project) return
+    const canvas = document.querySelector<HTMLCanvasElement>('.editor-body canvas')
+    if (!canvas) return
+    canvas.toBlob((blob) => {
+      if (!blob) return
+      void (async () => {
+        try {
+          const path = await uploadThumbnail(user.id, project.id, blob)
+          const p = await updateProject(project.id, { thumbnail_url: path })
+          setProject(p)
+        } catch {
+          /* thumbnail is best-effort */
+        }
+      })()
+    }, 'image/png')
+  }
+
   const commitName = () => {
     const trimmed = name.trim()
     if (!project || !trimmed || trimmed === project.name) return
@@ -119,6 +139,9 @@ export function EditorPage() {
               ? 'SAVED'
               : 'READY'}
         </span>
+        <button className="mini-btn" onClick={captureThumb} title="Save viewport as project thumbnail">
+          THUMB
+        </button>
       </header>
       <div className="editor-body">
         <StudioMock />

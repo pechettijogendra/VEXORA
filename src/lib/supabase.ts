@@ -10,6 +10,7 @@ export const supabase = isSupabaseConfigured
   : null
 
 const BUCKET = 'vexora-configs'
+export const ASSETS_BUCKET = 'vexora-assets'
 
 export interface CloudConfig {
   product?: string
@@ -50,6 +51,45 @@ export async function downloadConfig(path: string): Promise<CloudConfig> {
   const { data, error } = await supabase.storage.from(BUCKET).download(path)
   if (error) throw error
   return JSON.parse(await data.text()) as CloudConfig
+}
+
+/** Upload a project thumbnail PNG into the user's private assets prefix. */
+export async function uploadThumbnail(
+  userId: string,
+  projectId: string,
+  blob: Blob,
+): Promise<string> {
+  if (!supabase) throw new Error('Supabase is not configured')
+  const path = `${userId}/thumbs/${projectId}.png`
+  const { error } = await supabase.storage
+    .from(ASSETS_BUCKET)
+    .upload(path, blob, { contentType: 'image/png', upsert: true })
+  if (error) throw error
+  return path
+}
+
+/** Short-lived signed URL for a private storage object (default 1h). */
+export async function getSignedUrl(
+  bucket: string,
+  path: string,
+  expiresIn = 3600,
+): Promise<string | null> {
+  if (!supabase || !path) return null
+  const { data, error } = await supabase.storage
+    .from(bucket)
+    .createSignedUrl(path, expiresIn)
+  if (error) return null
+  return data.signedUrl
+}
+
+/** Delete a storage object — used for project asset cleanup. */
+export async function deleteStorageObject(
+  bucket: string,
+  path: string,
+): Promise<void> {
+  if (!supabase || !path) return
+  const { error } = await supabase.storage.from(bucket).remove([path])
+  if (error) throw error
 }
 
 export type { User }

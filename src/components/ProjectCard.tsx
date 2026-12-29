@@ -14,16 +14,21 @@ function timeAgo(iso: string) {
 
 interface Props {
   project: Project
+  thumbUrl?: string
   onOpen: (p: Project) => void
   onRename: (p: Project) => void
   onDelete: (p: Project) => void
 }
 
-export function ProjectCard({ project, onOpen, onRename, onDelete }: Props) {
+export function ProjectCard({ project, thumbUrl, onOpen, onRename, onDelete }: Props) {
   return (
     <article className="project-card">
       <button className="project-thumb" onClick={() => onOpen(project)}>
-        <span className="project-thumb-mark">V</span>
+        {thumbUrl ? (
+          <img src={thumbUrl} alt="" className="project-thumb-img" />
+        ) : (
+          <span className="project-thumb-mark">V</span>
+        )}
         <span className="project-thumb-type mono">
           {project.model_url ? 'GLB' : 'SCENE'}
         </span>

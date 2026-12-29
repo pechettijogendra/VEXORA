@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../hooks/useAuth'
 import { createProject } from '../../lib/db'
+import { rateLimit } from '../../lib/rateLimit'
 
 const TEMPLATES = [
   {
@@ -31,6 +32,10 @@ export function TemplatesPage() {
 
   const applyTemplate = async (t: (typeof TEMPLATES)[number]) => {
     if (!user) return
+    if (!rateLimit(`project-create-${user.id}`, 10)) {
+      setBusy('')
+      return
+    }
     setBusy(t.id)
     try {
       const project = await createProject(user.id, {

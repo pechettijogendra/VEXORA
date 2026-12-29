@@ -43,13 +43,33 @@
   remote URLs are rejected by the schema.
 - Blob URLs are revoked when replaced or on sign-out.
 
+## Implemented hardening
+
+- **Rate limiting** — client-side token bucket (`src/lib/rateLimit.ts`)
+  on project create/delete and account deletion. UX guard only; true
+  enforcement still needs Supabase Edge Functions.
+- **Upload validation** — GLB container parsing (header, version, chunk
+  walk, JSON chunk) and .gltf document validation in
+  `src/lib/modelValidation.ts`; remote `uri` references and non-`data:`
+  buffer/image URIs are rejected before Three.js sees the file.
+- **Account deletion / export** — `delete_own_account()` Postgres
+  function (security definer, deletes storage objects + cascades
+  profiles/projects) exposed via Settings → Danger zone with
+  type-to-confirm. Data export downloads profile + projects + local
+  config as JSON.
+- **Thumbnails** — `vexora-assets` private bucket (created by migration
+  `0002_security.sql`), per-user storage RLS, 1-hour signed URLs via
+  `useThumbnails`, canvas capture in the editor (THUMB button),
+  thumbnail cleanup on project delete.
+- **Sign-out hygiene** — `clearPersistedConfig()` wipes the persisted
+  Zustand slice and revokes `blob:` URLs.
+
 ## Known gaps / roadmap
 
-- No server-side rate limiting yet (Supabase Auth provides baseline
-  protection; add Edge Functions for sensitive operations later).
-- No malware scanning on uploads (consider ClamAV/S3 scanning pipeline).
-- No account deletion / data export UI yet — required before public launch.
-- Project thumbnails are placeholders; real thumbnails need the Storage
-  bucket + signed URLs.
-- GLTF external-resource restriction (textures/buffers referenced by URI)
-  is not yet enforced — track for the upload pipeline.
+- Server-side rate limiting (Edge Functions) — client limiter is bypassable.
+- Malware scanning — structural validation only; no AV engine. Consider
+  a scanning pipeline for production uploads.
+- Signed URLs expire after 1h — fine for session use; revisit for
+  long-lived sharing features.
+- No project sharing/roles yet (owner/editor/viewer is a future
+  `project_members` table — do not weaken ownership policies).
