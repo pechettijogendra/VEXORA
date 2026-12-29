@@ -2358,16 +2358,23 @@
 
 .mock-panel {
   background: #1a1c22;
-  border-color: rgba(245, 245, 240, 0.08);
+  border-color: rgba(245, 245, 240, 0.16);
   overflow-y: auto;
 }
 
 .panel-label {
-  color: rgba(245, 245, 240, 0.38);
+  color: rgba(245, 245, 240, 0.55);
+  font-size: 10.5px;
+  letter-spacing: 0.18em;
+  font-weight: 500;
+  padding-bottom: 9px;
+  border-bottom: 1px solid rgba(245, 245, 240, 0.09);
+  margin-bottom: 14px;
 }
 
 .panel-item {
-  color: rgba(245, 245, 240, 0.62);
+  color: rgba(245, 245, 240, 0.78);
+  font-size: 11px;
 }
 
 .panel-item:hover {
@@ -2395,7 +2402,7 @@
 }
 
 .slider-row > span {
-  color: rgba(245, 245, 240, 0.5);
+  color: rgba(245, 245, 240, 0.62);
 }
 
 /* Text-muted labels inside panels */
@@ -2409,7 +2416,7 @@
 .hier-toggle,
 .hier-eye.off,
 .asset-pick-size {
-  color: rgba(245, 245, 240, 0.45);
+  color: rgba(245, 245, 240, 0.6);
 }
 
 .hier-name {
@@ -2417,11 +2424,11 @@
 }
 
 .hier-row {
-  border-bottom-color: rgba(245, 245, 240, 0.06);
+  border-bottom-color: rgba(245, 245, 240, 0.1);
 }
 
 .hier-eye {
-  color: rgba(245, 245, 240, 0.55);
+  color: rgba(245, 245, 240, 0.6);
 }
 
 .model-stats {
@@ -2462,7 +2469,7 @@
 }
 
 .scene-model {
-  color: rgba(245, 245, 240, 0.45);
+  color: rgba(245, 245, 240, 0.62);
 }
 
 .asset-cell {
@@ -2859,4 +2866,40 @@
     flex-basis: 100%;
     order: 3;
   }
+}
+
+/* ---------- Panel legibility: minimum readable sizes ---------- */
+.mock .hier-name {
+  font-size: 11px;
+}
+
+.mock .hier-toggle {
+  font-size: 11px;
+}
+
+.mock .transform-axis > span {
+  font-size: 10px;
+}
+
+.mock .cam-btn {
+  font-size: 11px;
+}
+
+.mock .preset-input,
+.mock .transform-axis input,
+.mock .tl-len input {
+  font-size: 11px;
+}
+
+.mock .asset-browser-name {
+  font-size: 11px;
+}
+
+.mock .asset-browser-size {
+  font-size: 10px;
+}
+
+.mock .preset-row .panel-item,
+.mock .gizmo-modes .cam-btn {
+  font-size: 11px;
 }
