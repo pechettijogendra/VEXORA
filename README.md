@@ -43,11 +43,17 @@ VEXORA differentiates on six axes:
   structural validation (magic bytes, chunk walk, external-URI rejection)
 - **Scene hierarchy** — real GLB node tree with expand/collapse, per-node
   hide/show and click-to-focus camera
+- **3D transform gizmo** — Blender-style move / rotate / scale handles on
+  the selected node, committed as a single undo step
 - **Transform studio** — per-node position / rotation / scale with clamped
   numeric inputs
+- **Keyframe animation** — capture per-node transform keys on a timeline,
+  scrub and play interpolated motion, record the take to video
 - **Multi-model scenes** — compose products from up to 5 GLBs in one scene
   with merged hierarchy and per-model material slots
 - **Asset library** — private GLB storage, search, reuse across projects
+- **Free model browser** — ~40 curated CC0 Khronos glTF sample models with
+  real thumbnails and file-size badges
 
 ### Material, Lighting & Environment
 
@@ -55,18 +61,28 @@ VEXORA differentiates on six axes:
   finish presets, roughness / metalness / opacity / emissive sliders
 - **Texture studio** — per-slot COLOR / ROUGHNESS / METALNESS / NORMAL / AO
   maps; upload your own or pull CC0 sets from the built-in ambientCG library
-- **Lighting studio** — 6 presets + key/ambient/color/position fine-tuning
+- **Lighting studio** — 6 presets + independently tunable key / fill / rim
+  lights (power, color, position) plus **custom point & spot lights** the
+  user places with power, color, position, cone angle and penumbra
 - **Environment studio** — 4 backdrops, fog, shadows, quality tiers,
   procedural IBL (RoomEnvironment) and real 1K HDRIs from Poly Haven
 - **Color history, material presets and product variants** — reusable looks
   saved per project
+- **Collapsible material sections** — BASE COLOR / FINISH / SURFACE /
+  TEXTURES grouped in expandable panels with finish preview chips
 
 ### Camera, Export & Automation
 
-- **7 camera presets** + user-saved views with smooth GSAP transitions
-- **PNG export**, **JSON config export/import** (Zod-validated)
+- **7 camera presets** + user-saved views with smooth GSAP transitions +
+  **FRAME** auto-fit of the scene bounding box
+- **PNG export** — 1× / 2× / 4× offscreen hi-res renders
+- **Video export** — turntable / animation recorder → MP4 (avc1) with
+  WebM fallback, up to 30 s
+- **JSON config export/import** (Zod-validated)
 - **Batch render** — all presets + saved views → single ZIP of PNGs
-- **Turntable video** — 6 s WebM export via canvas capture
+- **Command palette** — `Ctrl+K` fuzzy search over ~30 editor actions
+- **Resizable, collapsible side panels** — dimensions persist per device
+- **Fullscreen viewport** + live FPS indicator
 - **Full undo/redo** — 50-step history covering every editor control
 - **Autosave** with dirty/saving/saved/error states and optimistic
   concurrency conflict detection
@@ -79,7 +95,8 @@ VEXORA differentiates on six axes:
 - **Sharing** — public `/share/:id` links + editor/viewer collaborators
 - **Security** — RLS on every table, private storage prefixes, DB-enforced
   rate limits, signed-URL refresh for long sessions
-- **Free CC0 libraries** — ambientCG textures + Poly Haven HDRIs, no API keys
+- **Free CC0 libraries** — ambientCG textures, Poly Haven HDRIs and
+  Khronos glTF models in one tabbed browser, no API keys
 
 ---
 
@@ -116,10 +133,15 @@ generous whitespace, matte surfaces, precise 1px borders, structured grids.
 
 | Token | Hex | Usage |
 | --- | --- | --- |
-| Carbon | `#111311` | Navigation, footer, 3D viewports, primary buttons |
+| Carbon | `#111311` | Navigation, footer |
+| Studio dark | `#0a0b0d`–`#1a1c22` | Workshop panels, viewport, toolbars |
 | Ivory | `#F5F5F0` | Workspace, panels, cards, page background |
 | Lime | `#A5D66F` | Active buttons, selected swatches, highlights — used sparingly (~5%) |
 | Stone | `#898D88` | Secondary labels, disabled controls, metadata |
+
+The workshop uses a dedicated near-black theme (`#0a0b0d` body, `#1a1c22`
+panels) with light-alpha borders so controls stay legible against the
+viewport — separate from the light editorial landing pages.
 
 **Typography**
 
@@ -140,8 +162,8 @@ src/
   components/        Landing sections + StudioMock editor + ModelLoader
   pages/             Auth, editor, share, studio dashboard, legal
   hooks/             useAuth, useLenis, useParallax, useThumbnails
-  lib/               supabase, db, assets, freeAssets, configSchema,
-                     modelValidation, gsap
+  lib/               supabase, db, assets, freeAssets, freeModels,
+                     configSchema, modelValidation, gsap
   store/
     configStore.ts   Editor state: look, surface, lighting, transforms,
                      textures, variants, presets, views, undo history
@@ -202,19 +224,21 @@ Supabase SQL editor, in order.
 2. **New project** → the editor opens with the sample model.
 3. Import GLBs via drag-and-drop, **LOAD GLB**, **MY ASSETS**, or **+ MODEL**
    for multi-model scenes.
-4. Edit materials, textures, lighting, environment, transforms — everything
-   autosaves and is undoable.
-5. **SHARE** for public links and collaborators; **BATCH** / **TURNTABLE** /
-   **EXPORT PNG** for deliverables.
+4. Edit materials, textures, lighting (rig + custom lights), environment,
+   transforms, keyframes — everything autosaves and is undoable.
+5. **Ctrl+K** for actions, **SHARE** for public links and collaborators;
+   **BATCH** / **TURNTABLE** / **PNG 4×** / **MP4** for deliverables.
 
 ### Keyboard shortcuts
 
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl/Cmd + S` | Save project (editor) / export JSON (landing) |
+| `Ctrl/Cmd + K` | Command palette — search & run editor actions |
 | `Ctrl/Cmd + Z` / `Ctrl/Cmd + Y` | Undo / redo |
 | `F` | Frame default camera |
 | `R` | Reset configuration |
+| `L-DRAG` / `R-DRAG` / `WHEEL` | Orbit / pan / zoom in viewport |
 
 ---
 
