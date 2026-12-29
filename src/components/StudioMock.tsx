@@ -1374,26 +1374,30 @@ export function StudioMock({
     return () => window.removeEventListener('keydown', onKey)
   }, [undo, redo, reset, setView, onSaveRequest, readOnly])
 
-  // Side panels slide in with ScrollTrigger
+  // Side panels slide in via IntersectionObserver (Lenis-safe)
   useEffect(() => {
     const el = mockRef.current
     if (!el) return
-    const tween = gsap.fromTo(
-      el.querySelectorAll('.mock-panel'),
-      { opacity: 0, x: (i) => (i === 0 ? -24 : 24) },
-      {
-        opacity: 1,
-        x: 0,
-        duration: 0.9,
-        stagger: 0.12,
-        ease: 'power3.out',
-        scrollTrigger: { trigger: el, start: 'top 80%', once: true },
-      },
-    )
-    return () => {
-      tween.scrollTrigger?.kill()
-      tween.kill()
+    const panels = el.querySelectorAll('.mock-panel')
+    const play = () =>
+      gsap.fromTo(
+        panels,
+        { opacity: 0, x: (i) => (i === 0 ? -24 : 24) },
+        { opacity: 1, x: 0, duration: 0.9, stagger: 0.12, ease: 'power3.out', delay: 0.15 },
+      )
+    let played = false
+    const check = () => {
+      if (played) return
+      if (el.getBoundingClientRect().top < window.innerHeight * 0.9) {
+        played = true
+        window.removeEventListener('scroll', check)
+        play()
+      }
     }
+    gsap.set(panels, { opacity: 0 })
+    check()
+    window.addEventListener('scroll', check, { passive: true })
+    return () => window.removeEventListener('scroll', check)
   }, [])
 
   const labels = modelUrl && slots.length > 0 ? slots.map((s) => s.label) : FALLBACK_COMPONENTS

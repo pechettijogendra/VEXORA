@@ -1,5 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react'
-import { gsap } from '../lib/gsap'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 type RevealProps = {
   children: ReactNode
@@ -7,33 +6,41 @@ type RevealProps = {
   delay?: number
 }
 
-/** Scroll-triggered cinematic reveal (GSAP ScrollTrigger). */
+/** Scroll-triggered reveal. Plain scroll listener + rect check — works with
+ *  any smooth-scroll library and can't be skipped by fast scrolls. */
 export function Reveal({ children, className, delay = 0 }: RevealProps) {
   const ref = useRef<HTMLDivElement>(null)
+  const [visible, setVisible] = useState(false)
 
   useEffect(() => {
     const el = ref.current
     if (!el) return
-    const tween = gsap.fromTo(
-      el,
-      { opacity: 0, y: 32 },
-      {
-        opacity: 1,
-        y: 0,
-        duration: 1,
-        delay,
-        ease: 'power3.out',
-        scrollTrigger: { trigger: el, start: 'top 88%', once: true },
-      },
-    )
-    return () => {
-      tween.scrollTrigger?.kill()
-      tween.kill()
+
+    const check = () => {
+      // Reveal once the element's top reaches the lower viewport — including
+      // elements already scrolled past (fast-scroll skip safety).
+      if (el.getBoundingClientRect().top < window.innerHeight * 0.95) {
+        setVisible(true)
+        window.removeEventListener('scroll', check)
+        window.removeEventListener('resize', check)
+      }
     }
-  }, [delay])
+
+    check()
+    window.addEventListener('scroll', check, { passive: true })
+    window.addEventListener('resize', check)
+    return () => {
+      window.removeEventListener('scroll', check)
+      window.removeEventListener('resize', check)
+    }
+  }, [])
 
   return (
-    <div ref={ref} className={className} style={{ opacity: 0 }}>
+    <div
+      ref={ref}
+      className={`${className ?? ''} reveal${visible ? ' reveal--in' : ''}`.trim()}
+      style={{ transitionDelay: `${delay}ms` }}
+    >
       {children}
     </div>
   )
