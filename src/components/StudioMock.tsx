@@ -427,6 +427,8 @@ function StudioEnvironment({
 
 /** Exposes camera pose + smooth apply to UI outside the Canvas. */
 interface CameraApi {
+  /** Live camera — used by modal transform drag-plane math. */
+  camera: THREE.Camera | null
   getPose: () => { position: [number, number, number]; target: [number, number, number] }
   applyPose: (
     position: [number, number, number],
@@ -442,6 +444,7 @@ function CameraBridge({ api }: { api: { current: CameraApi | null } }) {
   const scene = useThree((s) => s.scene)
   useEffect(() => {
     api.current = {
+      camera,
       frameAll: () => {
         const box = new THREE.Box3()
         scene.traverse((o) => {
@@ -1329,6 +1332,9 @@ export function StudioMock({
   const [panels, setPanels] = useState<PanelState>(loadPanelState)
   const fpsRef = useRef<HTMLSpanElement>(null)
   const [gizmoMode, setGizmoMode] = useState<'translate' | 'rotate' | 'scale'>('translate')
+  /** Blender-style modal transform (G/R/S) — non-null while a drag-modal
+   *  is capturing the mouse. */
+  const [modalMode, setModalMode] = useState<'translate' | 'rotate' | 'scale' | null>(null)
   const [timelineOpen, setTimelineOpen] = useState(false)
   const [spinUi, setSpinUi] = useState({ playing: false, t: 0, duration: 6 })
   const spinRef = useRef<SpinState>({ playing: false, duration: 6, t: 0, offset: 0, loop: true })
@@ -1942,10 +1948,160 @@ export function StudioMock({
   }
 
   /** Viewport click → same selection path as the hierarchy list;
-   *  clicking empty space deselects. */
+   *  clicking empty space deselects. Suppressed during modal transform. */
   const handleViewportPick = (node: SceneNode | null) => {
+    if (modalRef.current) return
     if (node) selectNode(node)
     else setSelectedNode(null)
+  }
+
+  /* ---------------- Blender-style modal transform (G/R/S) ---------------- */
+
+  interface ModalDrag {
+    mode: 'translate' | 'rotate' | 'scale'
+    obj: THREE.Object3D
+    nodeName: string
+    // World-space anchors captured at grab time.
+    startWorldPos: THREE.Vector3
+    startWorldQuat: THREE.Quaternion
+    startLocalPos: THREE.Vector3
+    startLocalQuat: THREE.Quaternion
+    startScale: THREE.Vector3
+    planeN: THREE.Vector3 // camera-forward drag plane normal
+    hit0: THREE.Vector3 | null // first ray∩plane hit (delta origin)
+    accumAngle: number // radians, rotate mode
+    accumDY: number // pixels, scale mode
+    lastX: number
+    lastY: number
+  }
+  const modalRef = useRef<ModalDrag | null>(null)
+  const modalCleanup = useRef<(() => void) | null>(null)
+
+  const ndcFromEvent = (e: PointerEvent, canvas: HTMLCanvasElement) => {
+    const rect = canvas.getBoundingClientRect()
+    return new THREE.Vector2(
+      ((e.clientX - rect.left) / rect.width) * 2 - 1,
+      -((e.clientY - rect.top) / rect.height) * 2 + 1,
+    )
+  }
+
+  const endModal = (commit: boolean) => {
+    const m = modalRef.current
+    modalCleanup.current?.()
+    modalCleanup.current = null
+    modalRef.current = null
+    setModalMode(null)
+    if (!m) return
+    if (commit) {
+      setNodeTransform(m.nodeName, nodeTransformOf(m.obj))
+      setCloudMsg(`${m.mode.toUpperCase()} APPLIED — ${m.nodeName.toUpperCase()}`)
+    } else {
+      m.obj.position.copy(m.startLocalPos)
+      m.obj.quaternion.copy(m.startLocalQuat)
+      m.obj.scale.copy(m.startScale)
+      setCloudMsg('TRANSFORM CANCELLED')
+    }
+  }
+
+  /** G/R/S — enter modal transform on the selected node. */
+  const startModalTransform = (mode: 'translate' | 'rotate' | 'scale') => {
+    if (!selectedNode) {
+      setCloudMsg('SELECT A NODE FIRST')
+      return
+    }
+    const obj = nodeMap.get(selectedNode.id)
+    const cam = camApi.current?.camera
+    const canvas = mockRef.current?.querySelector('canvas')
+    if (!obj || !cam || !canvas) return
+
+    const wp = new THREE.Vector3()
+    obj.getWorldPosition(wp)
+    const wq = new THREE.Quaternion()
+    obj.getWorldQuaternion(wq)
+    const n = new THREE.Vector3()
+    cam.getWorldDirection(n)
+
+    modalRef.current = {
+      mode,
+      obj,
+      nodeName: selectedNode.name,
+      startWorldPos: wp,
+      startWorldQuat: wq,
+      startLocalPos: obj.position.clone(),
+      startLocalQuat: obj.quaternion.clone(),
+      startScale: obj.scale.clone(),
+      planeN: n,
+      hit0: null,
+      accumAngle: 0,
+      accumDY: 0,
+      lastX: 0,
+      lastY: 0,
+    }
+    setModalMode(mode)
+    setCloudMsg(
+      `${mode.toUpperCase()} — MOVE MOUSE · LMB CONFIRM · RMB/ESC CANCEL`,
+    )
+
+    const ray = new THREE.Raycaster()
+    const onMove = (e: PointerEvent) => {
+      const m = modalRef.current
+      const c = camApi.current?.camera
+      if (!m || !c) return
+      if (m.lastX === 0 && m.lastY === 0) {
+        m.lastX = e.clientX
+        m.lastY = e.clientY
+      }
+      if (m.mode === 'translate') {
+        ray.setFromCamera(ndcFromEvent(e, canvas), c)
+        const hit = new THREE.Vector3()
+        const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(
+          m.planeN,
+          m.startWorldPos,
+        )
+        if (!ray.ray.intersectPlane(plane, hit)) return
+        if (!m.hit0) m.hit0 = hit.clone()
+        const target = m.startWorldPos
+          .clone()
+          .add(hit.clone().sub(m.hit0))
+        if (m.obj.parent) m.obj.parent.worldToLocal(target)
+        m.obj.position.copy(target)
+      } else if (m.mode === 'rotate') {
+        const dx = e.clientX - m.lastX
+        m.lastX = e.clientX
+        m.accumAngle += dx * 0.00873 // ~0.5° per px
+        const axis = new THREE.Vector3()
+        c.getWorldDirection(axis)
+        const qd = new THREE.Quaternion().setFromAxisAngle(axis, m.accumAngle)
+        const worldQ = qd.multiply(m.startWorldQuat)
+        const parentQ = new THREE.Quaternion()
+        if (m.obj.parent) m.obj.parent.getWorldQuaternion(parentQ)
+        else parentQ.identity()
+        m.obj.quaternion.copy(parentQ.invert().multiply(worldQ))
+      } else {
+        const dy = e.clientY - m.lastY
+        m.lastY = e.clientY
+        m.accumDY += dy
+        // Mouse up (negative dy) scales up — Blender convention.
+        const f = Math.min(20, Math.max(0.05, 1 - m.accumDY * 0.004))
+        m.obj.scale.copy(m.startScale.clone().multiplyScalar(f))
+      }
+    }
+    const onDown = (e: PointerEvent) => {
+      if (e.button === 0) endModal(true)
+      else if (e.button === 2) {
+        e.preventDefault()
+        endModal(false)
+      }
+    }
+    const onCtx = (e: Event) => e.preventDefault()
+    canvas.addEventListener('pointermove', onMove)
+    canvas.addEventListener('pointerdown', onDown, true)
+    canvas.addEventListener('contextmenu', onCtx)
+    modalCleanup.current = () => {
+      canvas.removeEventListener('pointermove', onMove)
+      canvas.removeEventListener('pointerdown', onDown, true)
+      canvas.removeEventListener('contextmenu', onCtx)
+    }
   }
 
   /** Reset active slot color to the model's original material color. */
@@ -2160,6 +2316,14 @@ export function StudioMock({
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+      // Blender Esc cancels the active modal transform first.
+      if (e.key === 'Escape') {
+        if (modalRef.current) {
+          e.preventDefault()
+          hotkeysRef.current.cancel?.()
+        }
+        return
+      }
       if (e.ctrlKey || e.metaKey) {
         const k = e.key.toLowerCase()
         if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo() }
@@ -2745,9 +2909,19 @@ export function StudioMock({
   const hotkeysRef = useRef<Record<string, () => void>>({})
   useEffect(() => {
     hotkeysRef.current = {
-      move: () => setGizmoMode('translate'),
-      rotate: () => setGizmoMode('rotate'),
-      scale: () => setGizmoMode('scale'),
+      move: () =>
+        selectedNode
+          ? startModalTransform('translate')
+          : setGizmoMode('translate'),
+      rotate: () =>
+        selectedNode
+          ? startModalTransform('rotate')
+          : setGizmoMode('rotate'),
+      scale: () =>
+        selectedNode
+          ? startModalTransform('scale')
+          : setGizmoMode('scale'),
+      cancel: () => endModal(false),
       front: () => setView('FRONT'),
       back: () => setView('BACK'),
       right: () => setView('RIGHT'),
@@ -3007,7 +3181,7 @@ export function StudioMock({
                     {!readOnly && (
                       <>
                         <SceneGizmo
-                          object={gizmoObject}
+                          object={modalMode ? null : gizmoObject}
                           mode={gizmoMode}
                           onDragEnd={commitGizmo}
                         />
@@ -3016,6 +3190,7 @@ export function StudioMock({
                     )}
                     <OrbitControls
                       makeDefault
+                      enabled={!modalMode}
                       enablePan
                       enableDamping
                       dampingFactor={0.08}
@@ -3071,7 +3246,9 @@ export function StudioMock({
                     ⛶
                   </button>
                   <span className="viewport-hints mono">
-                    G/R/S TRANSFORM · 1/3/7/0 VIEWS · L-DRAG ORBIT · R-DRAG PAN
+                    {modalMode
+                      ? `${modalMode.toUpperCase()} — MOVE MOUSE · LMB OK · RMB/ESC CANCEL`
+                      : 'G/R/S TRANSFORM · 1/3/7/0 VIEWS · L-DRAG ORBIT · R-DRAG PAN'}
                   </span>
                   <span className="viewport-tag tag-perf mono" ref={fpsRef}>
                     — FPS
