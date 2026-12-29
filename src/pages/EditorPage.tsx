@@ -9,7 +9,12 @@ import {
   type Project,
 } from '../lib/db'
 import { uploadThumbnail, ASSETS_BUCKET, getSignedUrl } from '../lib/supabase'
-import { useConfigStore, cloneLightTune, type LightTune } from '../store/configStore'
+import {
+  useConfigStore,
+  cloneLightTune,
+  sanitizeExtraLights,
+  type LightTune,
+} from '../store/configStore'
 import { StudioMock } from '../components/StudioMock'
 import { Modal } from '../components/Modal'
 import { SharePanel } from '../components/SharePanel'
@@ -147,6 +152,7 @@ export function EditorPage() {
                 (m) => m && typeof m.ref === 'string' && !m.ref.startsWith('blob:'),
               ) as never
             : useConfigStore.getState().extraModels,
+          extraLights: sanitizeExtraLights(cfg.extraLights),
         })
         setState('ready')
       } catch {
@@ -188,6 +194,7 @@ export function EditorPage() {
             envHdri: s.envHdri,
             savedViews: s.savedViews,
             extraModels: s.extraModels,
+            extraLights: s.extraLights,
           },
           // Persist the portable asset reference while the resolved signed
           // URL is still the active model; a replaced model stores its URL.

@@ -3136,6 +3136,36 @@
   gap: 8px;
 }
 
+.cl-item {
+  border: 1px solid rgba(245, 245, 240, 0.18);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cl-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.6rem;
+  letter-spacing: 0.12em;
+  color: rgba(245, 245, 240, 0.85);
+}
+
+.cl-head .cam-btn {
+  font-size: 0.55rem;
+  padding: 2px 7px;
+  margin-left: 4px;
+}
+
+.cl-add {
+  width: 100%;
+  justify-content: center;
+}
+
 .light-color-ctl input[type='color'] {
   width: 34px;
   height: 26px;

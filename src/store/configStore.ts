@@ -100,6 +100,48 @@ export function cloneLightTune(lt?: Partial<LightTune> | null): LightTune {
   }
 }
 
+/** A user-added scene light (point or spot) with full properties. */
+export interface StudioLight {
+  id: string
+  type: 'point' | 'spot'
+  color: string
+  /** Radiant intensity (0–300, ~candela scale for point/spot). */
+  power: number
+  pos: [number, number, number]
+  /** Spot cone angle in radians (spot only). */
+  angle: number
+  /** Spot edge softness 0–1 (spot only). */
+  penumbra: number
+}
+
+/** Validate a persisted extraLights array — drops malformed entries. */
+export function sanitizeExtraLights(raw: unknown): StudioLight[] {
+  if (!Array.isArray(raw)) return []
+  return raw
+    .filter((l): l is StudioLight => {
+      if (!l || typeof l !== 'object') return false
+      const o = l as Partial<StudioLight>
+      return (
+        typeof o.id === 'string' &&
+        (o.type === 'point' || o.type === 'spot') &&
+        Array.isArray(o.pos) &&
+        o.pos.length === 3 &&
+        o.pos.every((n) => typeof n === 'number' && Number.isFinite(n))
+      )
+    })
+    .map((l) => ({
+      id: l.id,
+      type: l.type,
+      power:
+        typeof l.power === 'number' && Number.isFinite(l.power) ? l.power : 60,
+      color: typeof l.color === 'string' ? l.color : '#ffffff',
+      pos: [...l.pos] as [number, number, number],
+      angle: typeof l.angle === 'number' ? l.angle : 0.7,
+      penumbra: typeof l.penumbra === 'number' ? l.penumbra : 0.45,
+    }))
+    .slice(0, 16)
+}
+
 /** Everything undo/redo can restore — one snapshot per history step. */
 export interface HistoryState {
   component: number
@@ -117,6 +159,7 @@ export interface HistoryState {
   hiddenNodes: string[]
   slotTextures: Record<string, SlotTextures>
   envHdri: string | null
+  extraLights: StudioLight[]
 }
 
 export interface MaterialSlot {
@@ -204,6 +247,11 @@ interface ConfigState extends ConfigSnapshot {
   setSlotTextures: (slotId: string, patch: SlotTextures) => void
   envHdri: string | null
   setEnvHdri: (id: string | null) => void
+  extraLights: StudioLight[]
+  /** Replace the custom light list in ONE undoable step. */
+  setExtraLights: (lights: StudioLight[]) => void
+  /** Patch one light's properties (debounced undo, slider-friendly). */
+  updateExtraLight: (id: string, patch: Partial<StudioLight>) => void
   savedViews: SavedView[]
   saveView: (name: string, position: [number, number, number], target: [number, number, number]) => void
   deleteView: (id: string) => void
@@ -256,6 +304,7 @@ const snapshot = (s: ConfigState): HistoryState => ({
     Object.entries(s.slotTextures).map(([k, v]) => [k, { ...v }]),
   ),
   envHdri: s.envHdri,
+  extraLights: s.extraLights.map((l) => ({ ...l, pos: [...l.pos] as [number, number, number] })),
 })
 
 /** Fields a history step may patch. */
@@ -311,6 +360,7 @@ export const useConfigStore = create<ConfigState>()(
         variants: [],
         slotTextures: {},
         envHdri: null,
+        extraLights: [],
         savedViews: [],
         extraModels: [],
 
@@ -367,6 +417,19 @@ export const useConfigStore = create<ConfigState>()(
           commit({ slotTextures: next })
         },
         setEnvHdri: (envHdri) => commit({ envHdri }),
+        setExtraLights: (extraLights) => commit({ extraLights }),
+        updateExtraLight: (id, patch) => {
+          const next = get().extraLights.map((l) =>
+            l.id === id
+              ? {
+                  ...l,
+                  ...patch,
+                  pos: patch.pos ? ([...patch.pos] as [number, number, number]) : l.pos,
+                }
+              : l,
+          )
+          softCommit(`light:${id}`, { extraLights: next })
+        },
 
         saveMaterialPreset: (name) => {
           const s = get()
@@ -501,6 +564,7 @@ export const useConfigStore = create<ConfigState>()(
         variants: s.variants,
         slotTextures: s.slotTextures,
         envHdri: s.envHdri,
+        extraLights: s.extraLights,
         savedViews: s.savedViews,
         extraModels: s.extraModels,
       }),
@@ -536,6 +600,7 @@ export function exportConfig() {
     variants: s.variants,
     slotTextures: s.slotTextures,
     envHdri: s.envHdri,
+    extraLights: s.extraLights,
     savedViews: s.savedViews,
     extraModels: s.extraModels,
     modelUrl: s.modelUrl?.startsWith('blob:') ? null : s.modelUrl,

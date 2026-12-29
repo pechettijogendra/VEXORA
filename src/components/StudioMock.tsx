@@ -26,6 +26,7 @@ import {
   type Finish,
   type LightSpec,
   type LightTune,
+  type StudioLight,
   type NodeTransform,
   type Quality,
   type SurfaceProps,
@@ -137,9 +138,11 @@ const ENV_BG: Record<EnvPreset, string> = {
 function LightRig({
   preset,
   tune,
+  extra,
 }: {
   preset: LightingPreset
   tune: LightTune
+  extra: StudioLight[]
 }) {
   const l = LIGHT_RIG[preset]
   return (
@@ -160,6 +163,25 @@ function LightRig({
         intensity={l.rim * tune.rim.power}
         color={tune.rim.color || l.rimColor}
       />
+      {extra.map((lt) =>
+        lt.type === 'point' ? (
+          <pointLight
+            key={lt.id}
+            position={lt.pos}
+            color={lt.color}
+            intensity={lt.power}
+          />
+        ) : (
+          <spotLight
+            key={lt.id}
+            position={lt.pos}
+            color={lt.color}
+            intensity={lt.power}
+            angle={lt.angle}
+            penumbra={lt.penumbra}
+          />
+        ),
+      )}
     </>
   )
 }
@@ -858,6 +880,153 @@ function CameraRig({ view }: { view: CameraView }) {
   return null
 }
 
+/** Custom point/spot lights — power, color, position and beam controls. */
+function CustomLights() {
+  const extraLights = useConfigStore((s) => s.extraLights)
+  const setExtraLights = useConfigStore((s) => s.setExtraLights)
+  const updateExtraLight = useConfigStore((s) => s.updateExtraLight)
+
+  const addLight = () => {
+    const id = `light-${Date.now()}`
+    setExtraLights([
+      ...extraLights,
+      {
+        id,
+        type: 'point',
+        power: 60,
+        color: '#ffe8b0',
+        pos: [2.5, 3.5, 1.5],
+        angle: 0.7,
+        penumbra: 0.45,
+      },
+    ])
+  }
+
+  const posRow = (l: StudioLight, axis: 0 | 1 | 2, label: string) => (
+    <label className="slider-row" key={label}>
+      <span className="mono">
+        {`LIGHT ${label}`} {l.pos[axis].toFixed(1)}
+      </span>
+      <input
+        type="range"
+        min={-8}
+        max={8}
+        step={0.1}
+        value={l.pos[axis]}
+        onChange={(e) => {
+          const pos: [number, number, number] = [...l.pos]
+          pos[axis] = Number(e.target.value)
+          updateExtraLight(l.id, { pos })
+        }}
+      />
+    </label>
+  )
+
+  return (
+    <>
+      <p className="panel-label mono">CUSTOM LIGHTS</p>
+      {extraLights.length === 0 && (
+        <p className="mono preset-empty">NO CUSTOM LIGHTS</p>
+      )}
+      {extraLights.map((l, i) => (
+        <div key={l.id} className="cl-item">
+          <div className="cl-head mono">
+            <span>
+              LIGHT {i + 1} · {l.type === 'point' ? 'POINT' : 'SPOT'}
+            </span>
+            <span>
+              <button
+                className="cam-btn mono"
+                onClick={() =>
+                  updateExtraLight(l.id, {
+                    type: l.type === 'point' ? 'spot' : 'point',
+                  })
+                }
+              >
+                {l.type === 'point' ? 'PT' : 'SP'}
+              </button>
+              <button
+                className="cam-btn mono"
+                onClick={() =>
+                  setExtraLights(extraLights.filter((x) => x.id !== l.id))
+                }
+              >
+                ×
+              </button>
+            </span>
+          </div>
+          <label className="slider-row">
+            <span className="mono">POWER {l.power}%</span>
+            <input
+              type="range"
+              min={0}
+              max={300}
+              value={l.power}
+              onChange={(e) =>
+                updateExtraLight(l.id, { power: Number(e.target.value) })
+              }
+            />
+          </label>
+          <label className="slider-row">
+            <span className="mono">COLOR</span>
+            <span className="light-color-ctl">
+              <input
+                type="color"
+                value={l.color}
+                onChange={(e) =>
+                  updateExtraLight(l.id, { color: e.target.value })
+                }
+              />
+            </span>
+          </label>
+          {posRow(l, 0, 'X')}
+          {posRow(l, 1, 'Y')}
+          {posRow(l, 2, 'Z')}
+          {l.type === 'spot' && (
+            <>
+              <label className="slider-row">
+                <span className="mono">
+                  ANGLE {Math.round(l.angle * 57.2958)}°
+                </span>
+                <input
+                  type="range"
+                  min={10}
+                  max={170}
+                  value={Math.round(l.angle * 57.2958)}
+                  onChange={(e) =>
+                    updateExtraLight(l.id, {
+                      angle: Number(e.target.value) / 57.2958,
+                    })
+                  }
+                />
+              </label>
+              <label className="slider-row">
+                <span className="mono">
+                  PEN {Math.round(l.penumbra * 100)}%
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={Math.round(l.penumbra * 100)}
+                  onChange={(e) =>
+                    updateExtraLight(l.id, {
+                      penumbra: Number(e.target.value) / 100,
+                    })
+                  }
+                />
+              </label>
+            </>
+          )}
+        </div>
+      ))}
+      <button className="cam-btn mono cl-add" onClick={addLight}>
+        + ADD LIGHT
+      </button>
+    </>
+  )
+}
+
 export function StudioMock({
   onSaveRequest,
   onLoadAsset,
@@ -881,6 +1050,7 @@ export function StudioMock({
   const autoRotate = useConfigStore((s) => s.autoRotate)
   const showShadows = useConfigStore((s) => s.showShadows)
   const lightTune = useConfigStore((s) => s.lightTune)
+  const extraLights = useConfigStore((s) => s.extraLights)
   const hiddenNodeNames = useConfigStore((s) => s.hiddenNodes)
   const nodeTransforms = useConfigStore((s) => s.nodeTransforms)
   const materialPresets = useConfigStore((s) => s.materialPresets)
@@ -2387,7 +2557,7 @@ export function StudioMock({
                     {envPreset === 'MIDNIGHT' && (
                       <fog attach="fog" args={['#0c0e0c', 14, 26]} />
                     )}
-                    <LightRig preset={lighting} tune={lightTune} />
+                    <LightRig preset={lighting} tune={lightTune} extra={extraLights} />
                     <StudioEnvironment
                       intensity={lightTune.envIntensity}
                       hdriId={envHdri}
@@ -2955,7 +3125,9 @@ export function StudioMock({
                   </button>
                 </div>
               )}
-              <p className="panel-label mono">QUALITY</p>
+              {selectedNode === null && <CustomLights />}
+
+          <p className="panel-label mono">QUALITY</p>
               <div className="finishes">
                 {(['LOW', 'BALANCED', 'HIGH'] as Quality[]).map((q) => (
                   <button

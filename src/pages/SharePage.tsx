@@ -2,7 +2,12 @@ import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { getSharedProject, type Project } from '../lib/db'
 import { ASSETS_BUCKET, getSignedUrl } from '../lib/supabase'
-import { useConfigStore, cloneLightTune, type LightTune } from '../store/configStore'
+import {
+  useConfigStore,
+  cloneLightTune,
+  sanitizeExtraLights,
+  type LightTune,
+} from '../store/configStore'
 import { StudioMock } from '../components/StudioMock'
 
 /**
@@ -113,6 +118,7 @@ async function hydrateStore(p: Project) {
           (m) => m && typeof m.ref === 'string' && !m.ref.startsWith('blob:'),
         ) as never
       : [],
+    extraLights: sanitizeExtraLights(cfg.extraLights),
   })
   // Resolve model: bundled paths work publicly; asset:/blob: references
   // are private and fall back to the default scene for anonymous viewers.
