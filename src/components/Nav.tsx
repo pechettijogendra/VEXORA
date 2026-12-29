@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
 
@@ -5,6 +6,7 @@ const GITHUB = 'https://github.com/pechettijogendra/VEXORA'
 
 export function Nav() {
   const { user, loading, configured } = useAuth()
+  const [menuOpen, setMenuOpen] = useState(false)
   const meta = (user?.user_metadata ?? {}) as Record<string, string | undefined>
   const avatar = meta.avatar_url ?? meta.picture
 
@@ -32,6 +34,32 @@ export function Nav() {
           Docs
         </a>
       </div>
+      <button
+        className="nav-burger"
+        aria-label={menuOpen ? 'Close menu' : 'Open menu'}
+        aria-expanded={menuOpen}
+        onClick={() => setMenuOpen((v) => !v)}
+      >
+        <span />
+        <span />
+        <span />
+      </button>
+      {menuOpen ? (
+        <div className="nav-mobile-menu">
+          <a href="#studio" onClick={() => setMenuOpen(false)}>
+            Product
+          </a>
+          <Link to="/features" onClick={() => setMenuOpen(false)}>
+            Features
+          </Link>
+          <Link to="/explore" onClick={() => setMenuOpen(false)}>
+            Explore
+          </Link>
+          <a href={`${GITHUB}#readme`} target="_blank" rel="noreferrer" onClick={() => setMenuOpen(false)}>
+            Docs
+          </a>
+        </div>
+      ) : null}
       <div className="nav-actions">
         {configured && !loading && user ? (
           <Link className="nav-auth" to="/studio">
