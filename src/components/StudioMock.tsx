@@ -677,9 +677,19 @@ function SpinDriver({
 interface RenderApi {
   /** Render the scene at `scale`× the current pixel ratio → PNG blob. */
   render: (scale: number) => Promise<Blob | null>
+  /** Render an exact W×H image in tiles (low GPU memory, yields between
+   *  tiles so the editor stays responsive) → PNG blob. */
+  renderTiled: (opts: {
+    width: number
+    height: number
+    tile?: number
+    onProgress?: (done: number, total: number) => void
+  }) => Promise<Blob | null>
 }
 
-/** Exposes an offscreen-resolution render to UI outside the Canvas. */
+/** Exposes offscreen-resolution renders to UI outside the Canvas.
+ *  `render` is a single framebuffer pass; `renderTiled` stitches tiles via
+ *  camera view offsets so 4K/8K output never allocates one huge buffer. */
 function RenderBridge({ api }: { api: { current: RenderApi | null } }) {
   const gl = useThree((s) => s.gl)
   const scene = useThree((s) => s.scene)
@@ -702,6 +712,57 @@ function RenderBridge({ api }: { api: { current: RenderApi | null } }) {
             },
             'image/png',
           )
+        }),
+      renderTiled: ({ width, height, tile = 2048, onProgress }) =>
+        new Promise((resolve) => {
+          const size = new THREE.Vector2()
+          gl.getSize(size)
+          const prevPR = gl.getPixelRatio()
+          const cam = camera as THREE.PerspectiveCamera
+          const prevAspect = cam.aspect
+          cam.aspect = width / height
+          cam.updateProjectionMatrix()
+
+          const cols = Math.ceil(width / tile)
+          const rows = Math.ceil(height / tile)
+          const total = cols * rows
+          const out = document.createElement('canvas')
+          out.width = width
+          out.height = height
+          const octx = out.getContext('2d')
+          if (!octx) {
+            resolve(null)
+            return
+          }
+          const yieldFrame = () => new Promise((r) => setTimeout(r, 0))
+          let done = 0
+
+          const run = async () => {
+            gl.setPixelRatio(1)
+            for (let ty = 0; ty < rows; ty++) {
+              for (let tx = 0; tx < cols; tx++) {
+                const x = tx * tile
+                const y = ty * tile
+                const w = Math.min(tile, width - x)
+                const h = Math.min(tile, height - y)
+                gl.setSize(w, h, false)
+                cam.setViewOffset(width, height, x, y, w, h)
+                cam.updateProjectionMatrix()
+                gl.render(scene, cam)
+                octx.drawImage(gl.domElement, 0, 0, w, h, x, y, w, h)
+                done += 1
+                onProgress?.(done, total)
+                await yieldFrame()
+              }
+            }
+            cam.clearViewOffset()
+            cam.aspect = prevAspect
+            cam.updateProjectionMatrix()
+            gl.setPixelRatio(prevPR)
+            gl.setSize(size.x, size.y, false)
+            out.toBlob((b) => resolve(b), 'image/png')
+          }
+          void run()
         }),
     }
     return () => {
@@ -2159,14 +2220,50 @@ export function StudioMock({
   /* ---------------- Hi-res render / recording / keyframe animation ---------------- */
 
   const renderApi = useRef<RenderApi | null>(null)
-  const [renderScale, setRenderScale] = useState<2 | 4>(4)
+  const [resIdx, setResIdx] = useState(1)
   const [renderingHi, setRenderingHi] = useState(false)
+  const [renderProgress, setRenderProgress] = useState<{
+    done: number
+    total: number
+  } | null>(null)
+
+  /** Output presets by long edge; aspect follows the current viewport. */
+  const RES_PRESETS = [
+    { label: 'HD', long: 1920 },
+    { label: '2K', long: 2560 },
+    { label: '4K', long: 3840 },
+    { label: '8K', long: 7680 },
+  ] as const
 
   const exportPngHiRes = async () => {
-    if (renderingHi) return
+    const api = renderApi.current
+    if (!api || renderingHi) return
     setRenderingHi(true)
+    setRenderProgress(null)
     try {
-      const blob = await renderApi.current?.render(renderScale)
+      const canvas = mockRef.current?.querySelector('canvas')
+      const cw = canvas?.clientWidth || 800
+      const ch = canvas?.clientHeight || 600
+      const aspect = cw / ch
+      const preset = RES_PRESETS[resIdx]
+      const longEdge: number = preset.long
+      let outW = longEdge
+      let outH = Math.round(longEdge / aspect)
+      if (outH > longEdge) {
+        outH = longEdge
+        outW = Math.round(longEdge * aspect)
+      }
+      outW -= outW % 2
+      outH -= outH % 2
+      // Above ~6 MP, render in tiles so the GPU never holds one huge buffer.
+      const blob =
+        outW * outH > 6_000_000
+          ? await api.renderTiled({
+              width: outW,
+              height: outH,
+              onProgress: (done, total) => setRenderProgress({ done, total }),
+            })
+          : await api.render(outW / (canvas?.width || outW))
       if (!blob) {
         setCloudMsg('RENDER FAILED')
         return
@@ -2174,12 +2271,15 @@ export function StudioMock({
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
-      a.download = `vexora-render-${renderScale}x.png`
+      a.download = `vexora-${preset.label.toLowerCase()}-${outW}x${outH}.png`
       a.click()
       URL.revokeObjectURL(url)
-      setCloudMsg(`RENDER EXPORTED ${renderScale}×`)
+      setCloudMsg(
+        `RENDER EXPORTED ${preset.label} · ${outW}×${outH}${outW * outH > 6_000_000 ? ' · TILED' : ''}`,
+      )
     } finally {
       setRenderingHi(false)
+      setRenderProgress(null)
     }
   }
 
@@ -3362,16 +3462,22 @@ export function StudioMock({
                     className="cam-btn mono accent"
                     onClick={() => void exportPngHiRes()}
                     disabled={renderingHi}
-                    title={`Offscreen ${renderScale}× render → PNG`}
+                    title={`Render → ${RES_PRESETS[resIdx].label} PNG (large sizes tile automatically)`}
                   >
-                    {renderingHi ? 'RENDERING…' : `PNG ${renderScale}×`}
+                    {renderingHi
+                      ? renderProgress
+                        ? `RENDER ${renderProgress.done}/${renderProgress.total}`
+                        : 'RENDERING…'
+                      : `PNG ${RES_PRESETS[resIdx].label}`}
                   </button>
                   <button
                     className="cam-btn mono"
-                    onClick={() => setRenderScale((s) => (s === 2 ? 4 : 2))}
-                    title="Toggle hi-res scale"
+                    onClick={() =>
+                      setResIdx((i) => (i + 1) % RES_PRESETS.length)
+                    }
+                    title="Cycle output resolution — 4K/8K render in tiles"
                   >
-                    {renderScale === 2 ? '2×' : '4×'}⇄
+                    {RES_PRESETS[resIdx].label}⇄
                   </button>
                   <button className="cam-btn mono" onClick={() => setViewsOpen(true)}>
                     VIEWS
