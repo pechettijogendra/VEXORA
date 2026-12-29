@@ -2235,17 +2235,38 @@ export function StudioMock({
     { label: '8K', long: 7680 },
   ] as const
 
-  const exportPngHiRes = async () => {
-    const api = renderApi.current
-    if (!api || renderingHi) return
-    setRenderingHi(true)
-    setRenderProgress(null)
-    try {
+  const downloadBlob = (blob: Blob, name: string) => {
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = name
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  // All renders (manual + queue) serialize through this lock so two jobs
+  // never fight over the WebGL framebuffer state at once.
+  const renderLock = useRef<Promise<unknown>>(Promise.resolve())
+
+  const renderOnce = (
+    idx: number,
+    onProgress?: (done: number, total: number) => void,
+  ): Promise<{
+    blob: Blob
+    name: string
+    label: string
+    w: number
+    h: number
+    tiled: boolean
+  } | null> => {
+    const run = renderLock.current.then(async () => {
+      const api = renderApi.current
+      if (!api) return null
       const canvas = mockRef.current?.querySelector('canvas')
       const cw = canvas?.clientWidth || 800
       const ch = canvas?.clientHeight || 600
       const aspect = cw / ch
-      const preset = RES_PRESETS[resIdx]
+      const preset = RES_PRESETS[idx]
       const longEdge: number = preset.long
       let outW = longEdge
       let outH = Math.round(longEdge / aspect)
@@ -2256,31 +2277,109 @@ export function StudioMock({
       outW -= outW % 2
       outH -= outH % 2
       // Above ~6 MP, render in tiles so the GPU never holds one huge buffer.
-      const blob =
-        outW * outH > 6_000_000
-          ? await api.renderTiled({
-              width: outW,
-              height: outH,
-              onProgress: (done, total) => setRenderProgress({ done, total }),
-            })
-          : await api.render(outW / (canvas?.width || outW))
-      if (!blob) {
+      const tiled = outW * outH > 6_000_000
+      const blob = tiled
+        ? await api.renderTiled({
+            width: outW,
+            height: outH,
+            onProgress,
+          })
+        : await api.render(outW / (canvas?.width || outW))
+      if (!blob) return null
+      return {
+        blob,
+        name: `vexora-${preset.label.toLowerCase()}-${outW}x${outH}.png`,
+        label: preset.label,
+        w: outW,
+        h: outH,
+        tiled,
+      }
+    })
+    renderLock.current = run.catch(() => undefined)
+    return run
+  }
+
+  const exportPngHiRes = async () => {
+    if (renderingHi) return
+    setRenderingHi(true)
+    setRenderProgress(null)
+    try {
+      const r = await renderOnce(resIdx, (done, total) =>
+        setRenderProgress({ done, total }),
+      )
+      if (!r) {
         setCloudMsg('RENDER FAILED')
         return
       }
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `vexora-${preset.label.toLowerCase()}-${outW}x${outH}.png`
-      a.click()
-      URL.revokeObjectURL(url)
+      downloadBlob(r.blob, r.name)
       setCloudMsg(
-        `RENDER EXPORTED ${preset.label} · ${outW}×${outH}${outW * outH > 6_000_000 ? ' · TILED' : ''}`,
+        `RENDER EXPORTED ${r.label} · ${r.w}×${r.h}${r.tiled ? ' · TILED' : ''}`,
       )
     } finally {
       setRenderingHi(false)
       setRenderProgress(null)
     }
+  }
+
+  /* ---------------- Background render queue ---------------- */
+
+  interface RenderJob {
+    id: number
+    name: string
+    res: number
+    status: 'queued' | 'running' | 'done' | 'error'
+    detail?: string
+  }
+  const [renderJobs, setRenderJobs] = useState<RenderJob[]>([])
+  const [queueOpen, setQueueOpen] = useState(false)
+  const jobsRef = useRef<RenderJob[]>([])
+  const pumping = useRef(false)
+  useEffect(() => {
+    jobsRef.current = renderJobs
+  }, [renderJobs])
+
+  const patchJob = (id: number, p: Partial<RenderJob>) =>
+    setRenderJobs((js) => js.map((j) => (j.id === id ? { ...j, ...p } : j)))
+
+  const pumpQueue = async () => {
+    if (pumping.current) return
+    pumping.current = true
+    try {
+      for (;;) {
+        const job = jobsRef.current.find((j) => j.status === 'queued')
+        if (!job) break
+        patchJob(job.id, { status: 'running' })
+        const r = await renderOnce(job.res)
+        if (r) {
+          downloadBlob(r.blob, r.name)
+          patchJob(job.id, {
+            status: 'done',
+            detail: `${r.w}×${r.h}${r.tiled ? ' tiled' : ''}`,
+          })
+        } else {
+          patchJob(job.id, { status: 'error', detail: 'FAILED' })
+        }
+      }
+    } finally {
+      pumping.current = false
+    }
+  }
+
+  /** Enqueue the current view at the selected resolution. */
+  const enqueueRender = () => {
+    const preset = RES_PRESETS[resIdx]
+    const id = Date.now() + Math.floor(Math.random() * 1000)
+    setRenderJobs((js) => [
+      ...js.slice(-15),
+      {
+        id,
+        name: `${preset.label} · ${String(view).replace('¾ VIEW', '3/4')}`,
+        res: resIdx,
+        status: 'queued',
+      },
+    ])
+    setQueueOpen(true)
+    void pumpQueue()
   }
 
   // Recording is parameterized: turntable (auto-orbit, fixed 6s) or a
@@ -3496,13 +3595,30 @@ export function StudioMock({
                     {recording ? '■ STOP' : 'TURNTABLE'}
                   </button>
                   {!readOnly && (
-                    <button
-                      className={`cam-btn mono ${timelineOpen ? 'active' : ''}`}
-                      onClick={() => setTimelineOpen((o) => !o)}
-                      title="Turntable timeline"
-                    >
-                      TIMELINE
-                    </button>
+                    <>
+                      <button
+                        className={`cam-btn mono ${timelineOpen ? 'active' : ''}`}
+                        onClick={() => setTimelineOpen((o) => !o)}
+                        title="Turntable timeline"
+                      >
+                        TIMELINE
+                      </button>
+                      <button
+                        className="cam-btn mono accent"
+                        onClick={enqueueRender}
+                        disabled={renderingHi}
+                        title="Queue current view at selected resolution — renders in background"
+                      >
+                        + QUEUE
+                      </button>
+                      <button
+                        className={`cam-btn mono ${queueOpen ? 'active' : ''}`}
+                        onClick={() => setQueueOpen((o) => !o)}
+                        title="Render queue"
+                      >
+                        QUEUE{renderJobs.some((j) => j.status === 'queued' || j.status === 'running') ? ' ●' : ''}
+                      </button>
+                    </>
                   )}
                 </>
               )}
@@ -3661,6 +3777,38 @@ export function StudioMock({
                   </button>
                 </>
               )}
+            </div>
+          )}
+          {queueOpen && !readOnly && (
+            <div className="mock-timeline mono mock-queue">
+              <span className="tl-label">RENDER QUEUE</span>
+              <div className="rq-jobs">
+                {renderJobs.length === 0 && (
+                  <span className="tl-time">EMPTY — QUEUE A VIEW</span>
+                )}
+                {renderJobs.map((j) => (
+                  <span key={j.id} className={`rq-job rq-${j.status}`}>
+                    {j.name} ·{' '}
+                    {j.status === 'running'
+                      ? 'RENDERING'
+                      : j.status === 'done'
+                        ? 'DONE'
+                        : j.status === 'error'
+                          ? 'ERROR'
+                          : 'QUEUED'}
+                    {j.detail ? ` ${j.detail}` : ''}
+                  </span>
+                ))}
+              </div>
+              <button
+                className="cam-btn mono"
+                onClick={() => setRenderJobs([])}
+                disabled={renderJobs.some(
+                  (j) => j.status === 'queued' || j.status === 'running',
+                )}
+              >
+                CLEAR
+              </button>
             </div>
           )}
         </div>
