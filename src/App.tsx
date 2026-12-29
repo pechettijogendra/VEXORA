@@ -13,6 +13,7 @@ import { SettingsPage } from './pages/studio/SettingsPage'
 import { EditorPage } from './pages/EditorPage'
 import { FeaturesPage } from './pages/FeaturesPage'
 import { ExplorePage } from './pages/ExplorePage'
+import { PrivacyPage, TermsPage } from './pages/LegalPages'
 import { RequireAuth } from './components/RequireAuth'
 import './App.css'
 
@@ -24,6 +25,8 @@ export default function App() {
         <Route path="/features" element={<FeaturesPage />} />
         <Route path="/explore" element={<ExplorePage />} />
         <Route path="/auth" element={<AuthPage />} />
+        <Route path="/privacy" element={<PrivacyPage />} />
+        <Route path="/terms" element={<TermsPage />} />
 
         <Route
           path="/onboarding"

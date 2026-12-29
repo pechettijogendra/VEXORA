@@ -1,4 +1,5 @@
 import { Suspense, useCallback, useEffect, useRef } from 'react'
+import { Link } from 'react-router-dom'
 import { Canvas } from '@react-three/fiber'
 import { ContactShadows, OrbitControls } from '@react-three/drei'
 import type { Group } from 'three'
@@ -7,8 +8,8 @@ import { gsap } from '../lib/gsap'
 import { ModelLoader } from './ModelLoader'
 import { useParallax } from '../hooks/useParallax'
 
-const LINE_1 = 'CUSTOMIZE'
-const LINE_2 = 'REALITY'
+const LINE_1 = 'BRING PRODUCTS'
+const LINE_2 = 'TO LIFE IN 3D.'
 
 function SplitLine({ text, className }: { text: string; className?: string }) {
   const ref = useRef<HTMLSpanElement>(null)
@@ -100,17 +101,17 @@ export function Hero() {
           <SplitLine text={LINE_2} className="outline" />
         </h1>
         <p className="hero-sub">
-          An open-source platform for loading GLB products, editing PBR
-          materials and exporting cinematic visuals — no Three.js expertise
-          required.
+          Import, customize, visualize, and configure 3D products in one
+          creative workspace — GLB models, PBR materials and cinematic
+          exports, no Three.js expertise required.
         </p>
         <div className="hero-actions">
-          <a className="btn btn-primary" href="#studio">
-            Open Studio
-          </a>
-          <a className="btn btn-ghost" href="#features">
-            View Engine
-          </a>
+          <Link className="btn btn-primary" to="/auth">
+            Launch Studio
+          </Link>
+          <Link className="btn btn-ghost" to="/features">
+            Explore Features
+          </Link>
         </div>
         <div className="hero-meta mono">
           <span>THREE.JS</span>

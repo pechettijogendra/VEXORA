@@ -1402,3 +1402,149 @@
   color: var(--stone);
   margin-top: 4px;
 }
+
+/* ============ LANDING SECTIONS ============ */
+
+.showcase-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 16px;
+  margin-top: 8px;
+}
+
+.showcase-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+}
+
+.showcase-card-cta {
+  border-style: dashed;
+  justify-content: center;
+}
+
+.showcase-visual {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  background: var(--carbon);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.showcase-body {
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+}
+
+.showcase-body h3 {
+  font-family: var(--font-heading);
+  font-size: 20px;
+  margin: 0;
+}
+
+.showcase-body p {
+  font-size: 13px;
+  color: var(--text-dim);
+  line-height: 1.6;
+  margin: 0;
+  flex: 1;
+}
+
+.steps-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
+  margin-top: 8px;
+}
+
+.step-card {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  padding: 28px 24px;
+}
+
+.step-num {
+  font-size: 11px;
+  letter-spacing: 0.2em;
+  color: var(--lime);
+  display: block;
+  margin-bottom: 16px;
+}
+
+.step-card h3 {
+  font-family: var(--font-heading);
+  font-size: 18px;
+  margin: 0 0 8px;
+}
+
+.step-card p {
+  font-size: 13px;
+  color: var(--text-dim);
+  line-height: 1.6;
+  margin: 0;
+}
+
+.final-cta {
+  padding: 120px 40px;
+  text-align: center;
+  background: var(--carbon);
+  color: var(--ivory);
+}
+
+.final-cta h2 {
+  font-family: var(--font-heading);
+  font-size: clamp(40px, 6vw, 80px);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  text-transform: uppercase;
+  line-height: 0.95;
+  margin: 20px 0 40px;
+}
+
+.final-cta .btn-primary {
+  display: inline-block;
+}
+
+.legal-body {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 80px 40px 120px;
+}
+
+.legal-body h1 {
+  font-family: var(--font-heading);
+  font-size: clamp(36px, 5vw, 56px);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  text-transform: uppercase;
+  margin: 0 0 32px;
+}
+
+.legal-body h2 {
+  font-family: var(--font-heading);
+  font-size: 18px;
+  margin: 32px 0 12px;
+}
+
+.legal-body p,
+.legal-body li {
+  font-size: 15px;
+  line-height: 1.7;
+  color: var(--text-dim);
+}
+
+.legal-body ul {
+  padding-left: 20px;
+}
+
+.legal-updated {
+  margin-top: 48px;
+  font-size: 9px;
+  letter-spacing: 0.2em;
+  color: var(--stone);
+}

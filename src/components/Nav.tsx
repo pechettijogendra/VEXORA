@@ -1,6 +1,8 @@
 import { Link } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
 
+const GITHUB = 'https://github.com/pechettijogendra/VEXORA'
+
 export function Nav() {
   const { user, loading, configured } = useAuth()
   const meta = (user?.user_metadata ?? {}) as Record<string, string | undefined>
@@ -23,9 +25,12 @@ export function Nav() {
         <span>VEXORA</span>
       </Link>
       <div className="nav-links">
-        <a href="/#studio">Studio</a>
-        <Link to="/features">Engine</Link>
+        <a href="#studio">Product</a>
+        <Link to="/features">Features</Link>
         <Link to="/explore">Explore</Link>
+        <a href={`${GITHUB}#readme`} target="_blank" rel="noreferrer">
+          Docs
+        </a>
       </div>
       <div className="nav-actions">
         {configured && !loading && user ? (
@@ -41,7 +46,7 @@ export function Nav() {
           </Link>
         )}
         <Link className="nav-cta" to={user ? '/studio' : '/auth'}>
-          {user ? 'OPEN STUDIO' : 'Launch App'}
+          Launch Studio
         </Link>
       </div>
     </nav>
