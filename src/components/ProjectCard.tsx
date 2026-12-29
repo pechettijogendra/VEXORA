@@ -12,15 +12,22 @@ function timeAgo(iso: string) {
   return new Date(iso).toLocaleDateString()
 }
 
+function modelName(url: string | null) {
+  if (!url) return 'Empty scene'
+  const base = url.split('/').pop() ?? url
+  return base.replace(/\.(glb|gltf)$/i, '')
+}
+
 interface Props {
   project: Project
   thumbUrl?: string
   onOpen: (p: Project) => void
   onRename: (p: Project) => void
   onDelete: (p: Project) => void
+  onDuplicate?: (p: Project) => void
 }
 
-export function ProjectCard({ project, thumbUrl, onOpen, onRename, onDelete }: Props) {
+export function ProjectCard({ project, thumbUrl, onOpen, onRename, onDelete, onDuplicate }: Props) {
   return (
     <article className="project-card">
       <button className="project-thumb" onClick={() => onOpen(project)}>
@@ -36,7 +43,7 @@ export function ProjectCard({ project, thumbUrl, onOpen, onRename, onDelete }: P
       <div className="project-info">
         <h3>{project.name}</h3>
         <p className="mono project-meta">
-          {timeAgo(project.updated_at)}
+          {timeAgo(project.updated_at)} · {modelName(project.model_url)}
           {project.description ? ` · ${project.description}` : ''}
         </p>
         <div className="project-actions">
@@ -46,6 +53,11 @@ export function ProjectCard({ project, thumbUrl, onOpen, onRename, onDelete }: P
           <button className="mini-btn" onClick={() => onRename(project)}>
             RENAME
           </button>
+          {onDuplicate && (
+            <button className="mini-btn" onClick={() => onDuplicate(project)}>
+              DUPLICATE
+            </button>
+          )}
           <button className="mini-btn danger" onClick={() => onDelete(project)}>
             DELETE
           </button>

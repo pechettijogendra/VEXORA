@@ -1,27 +1,55 @@
-import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useMemo, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../hooks/useAuth'
 import { useProjects } from '../../hooks/useProjects'
 import { ProjectCard } from '../../components/ProjectCard'
 import { Modal } from '../../components/Modal'
-import { updateProject, deleteProject, type Project } from '../../lib/db'
+import {
+  updateProject,
+  deleteProject,
+  duplicateProject,
+  type Project,
+} from '../../lib/db'
 import { useThumbnails } from '../../hooks/useThumbnails'
 import { rateLimit } from '../../lib/rateLimit'
 import { ASSETS_BUCKET, deleteStorageObject } from '../../lib/supabase'
 
+type SortKey = 'updated' | 'name' | 'created'
+
 export function ProjectsPage() {
   const { user } = useAuth()
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const query = (searchParams.get('q') ?? '').trim().toLowerCase()
   const { projects, loading, refresh } = useProjects(user?.id)
   const thumbs = useThumbnails(projects)
   const [renaming, setRenaming] = useState<Project | null>(null)
   const [renameValue, setRenameValue] = useState('')
   const [deleting, setDeleting] = useState<Project | null>(null)
+  const [sort, setSort] = useState<SortKey>('updated')
+
+  const visible = useMemo(() => {
+    let list = projects
+    if (query) {
+      list = list.filter((p) => p.name.toLowerCase().includes(query))
+    }
+    return [...list].sort((a, b) => {
+      if (sort === 'name') return a.name.localeCompare(b.name)
+      const key = sort === 'created' ? 'created_at' : 'updated_at'
+      return new Date(b[key]).getTime() - new Date(a[key]).getTime()
+    })
+  }, [projects, query, sort])
 
   const doRename = async () => {
     if (!renaming || !renameValue.trim()) return
     await updateProject(renaming.id, { name: renameValue.trim() })
     setRenaming(null)
+    void refresh()
+  }
+
+  const doDuplicate = async (p: Project) => {
+    if (!user || !rateLimit(`project-create-${user.id}`, 10)) return
+    await duplicateProject(user.id, p)
     void refresh()
   }
 
@@ -58,29 +86,62 @@ export function ProjectsPage() {
         </button>
       </header>
 
+      {!loading && projects.length > 0 && (
+        <div className="projects-toolbar">
+          <span className="mono page-note">
+            {visible.length} OF {projects.length}
+          </span>
+          <select
+            className="sort-select mono"
+            value={sort}
+            onChange={(e) => setSort(e.target.value as SortKey)}
+            aria-label="Sort projects"
+          >
+            <option value="updated">LAST MODIFIED</option>
+            <option value="created">DATE CREATED</option>
+            <option value="name">NAME A–Z</option>
+          </select>
+        </div>
+      )}
+
       {loading ? (
         <p className="mono page-note">LOADING…</p>
       ) : projects.length === 0 ? (
         <div className="empty-state">
           <div className="empty-mark">V</div>
-          <h2>No projects yet.</h2>
+          <h2>Your creative workspace is ready.</h2>
           <p>Your saved 3D configurations will live here.</p>
-          <button
-            className="btn-primary-link"
-            onClick={() => navigate('/studio/projects/new')}
-          >
-            CREATE PROJECT
-          </button>
+          <div className="empty-actions">
+            <button
+              className="btn-primary-link"
+              onClick={() => navigate('/studio/projects/new')}
+            >
+              IMPORT 3D MODEL
+            </button>
+            <button
+              className="mini-btn"
+              onClick={() => navigate('/studio/templates')}
+            >
+              EXPLORE TEMPLATES
+            </button>
+          </div>
+        </div>
+      ) : visible.length === 0 ? (
+        <div className="empty-state">
+          <div className="empty-mark">V</div>
+          <h2>No matches.</h2>
+          <p>Nothing matches “{query}”. Try a different search.</p>
         </div>
       ) : (
         <div className="project-grid">
-          {projects.map((p) => (
+          {visible.map((p) => (
             <ProjectCard
               key={p.id}
               project={p}
               thumbUrl={thumbs[p.id]}
               onOpen={(pr) => navigate(`/editor/${pr.id}`)}
               onRename={(pr) => { setRenaming(pr); setRenameValue(pr.name) }}
+              onDuplicate={doDuplicate}
               onDelete={setDeleting}
             />
           ))}

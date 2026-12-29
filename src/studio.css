@@ -1548,3 +1548,32 @@
   letter-spacing: 0.2em;
   color: var(--stone);
 }
+
+.projects-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 20px;
+}
+
+.sort-select {
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  padding: 8px 10px;
+  color: var(--carbon);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.sort-select:focus {
+  border-color: var(--carbon);
+  outline: none;
+}
+
+.empty-actions {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+  flex-wrap: wrap;
+}

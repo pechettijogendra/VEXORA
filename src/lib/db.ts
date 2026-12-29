@@ -159,6 +159,19 @@ export async function deleteProject(id: string): Promise<void> {
   if (error) throw error
 }
 
+/** Clone a project — same model + configuration under a new row. */
+export async function duplicateProject(
+  userId: string,
+  source: Project,
+): Promise<Project> {
+  return createProject(userId, {
+    name: `${source.name} copy`,
+    description: source.description ?? undefined,
+    model_url: source.model_url,
+    configuration: source.configuration,
+  })
+}
+
 /* ---------------- Account ---------------- */
 
 /** Permanently delete the caller's account (auth.users row + cascades). */

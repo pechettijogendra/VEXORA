@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { NavLink, Outlet, useNavigate } from 'react-router-dom'
+import { NavLink, Outlet, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../hooks/useAuth'
 import { clearPersistedConfig } from '../../store/configStore'
 
@@ -15,6 +15,8 @@ const NAV = [
 export function StudioLayout() {
   const { user, signOut } = useAuth()
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const query = searchParams.get('q') ?? ''
   const [menuOpen, setMenuOpen] = useState(false)
 
   // Sign-out must clear application-level private state: persisted
@@ -75,7 +77,14 @@ export function StudioLayout() {
               <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" strokeWidth="2" />
               <path d="M20 20l-3.5-3.5" stroke="currentColor" strokeWidth="2" strokeLinecap="square" />
             </svg>
-            <input placeholder="Search projects…" />
+            <input
+              placeholder="Search projects…"
+              value={query}
+              onChange={(e) => {
+                const q = e.target.value
+                setSearchParams(q ? { q } : {}, { replace: true })
+              }}
+            />
           </div>
           <div className="topbar-right">
             <button className="topbar-icon" title="Notifications">
