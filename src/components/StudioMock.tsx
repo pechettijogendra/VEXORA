@@ -17,6 +17,12 @@ import {
   type Finish,
   type MaterialSlot,
 } from '../store/configStore'
+import { useAuth } from '../hooks/useAuth'
+import {
+  saveConfigCloud,
+  listConfigFiles,
+  downloadConfig,
+} from '../lib/supabase'
 
 const FALLBACK_COMPONENTS = ['MF_UPPER', 'MF_SOLE', 'MF_LACES', 'MF_TONGUE', 'MF_LOGO']
 const SWATCHES = ['#111311', '#F5F5F0', '#A5D66F', '#898D88', '#B4552D']
@@ -96,6 +102,8 @@ export function StudioMock() {
   const registryRef = useRef<MaterialRegistry>(new Map())
   const [initialColor] = useState(() => useConfigStore.getState().color)
   const [dragging, setDragging] = useState(false)
+  const [cloudMsg, setCloudMsg] = useState('')
+  const { user, signInWithGoogle } = useAuth()
 
   const onModelReady = useCallback(
     (newSlots: MaterialSlot[], registry: MaterialRegistry) => {
@@ -186,6 +194,55 @@ export function StudioMock() {
       })
     } catch {
       /* invalid JSON — ignore */
+    }
+  }
+
+  // Cloud save/load via Supabase Storage (requires Google sign-in)
+  const saveCloud = async () => {
+    setCloudMsg('')
+    if (!user) {
+      signInWithGoogle()
+      return
+    }
+    const s = useConfigStore.getState()
+    try {
+      await saveConfigCloud(user.id, {
+        component: s.component,
+        color: s.color,
+        finish: s.finish,
+        view: s.view,
+        modelUrl: s.modelUrl,
+      })
+      setCloudMsg('SAVED')
+    } catch {
+      setCloudMsg('SAVE FAILED')
+    }
+  }
+
+  const loadCloud = async () => {
+    setCloudMsg('')
+    if (!user) {
+      signInWithGoogle()
+      return
+    }
+    try {
+      const files = await listConfigFiles(user.id)
+      if (!files.length) {
+        setCloudMsg('NO SAVED CONFIGS')
+        return
+      }
+      const cfg = await downloadConfig(`${user.id}/${files[0].name}`)
+      loadConfig({
+        component: typeof cfg.component === 'number' ? cfg.component : undefined,
+        color: typeof cfg.color === 'string' ? cfg.color : undefined,
+        finish: FINISHES.includes(cfg.finish as Finish) ? (cfg.finish as Finish) : undefined,
+        view: CAMERAS.includes(cfg.view as CameraView) ? (cfg.view as CameraView) : undefined,
+      })
+      // Only bundled model paths survive a session — blob: URLs cannot
+      if (cfg.modelUrl?.startsWith('/')) setModelUrl(cfg.modelUrl)
+      setCloudMsg('LOADED')
+    } catch {
+      setCloudMsg('LOAD FAILED')
     }
   }
 
@@ -381,6 +438,13 @@ export function StudioMock() {
               <button className="cam-btn mono" onClick={exportConfig}>
                 EXPORT JSON
               </button>
+              <button className="cam-btn mono accent" onClick={saveCloud}>
+                CLOUD SAVE
+              </button>
+              <button className="cam-btn mono" onClick={loadCloud}>
+                CLOUD LOAD
+              </button>
+              {cloudMsg && <span className="cloud-msg mono">{cloudMsg}</span>}
               <button
                 className="cam-btn mono"
                 onClick={() => fileRef.current?.click()}

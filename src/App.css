@@ -73,6 +73,39 @@
   color: var(--ivory);
 }
 
+.nav-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.nav-auth {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  color: var(--ivory);
+  background: none;
+  border: 1px solid rgba(245, 245, 240, 0.25);
+  padding: 8px 14px;
+  cursor: pointer;
+  transition: border-color 0.2s, color 0.2s;
+}
+
+.nav-auth:hover {
+  border-color: var(--lime);
+  color: var(--lime);
+}
+
+.nav-avatar {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
 .nav-cta {
   font-family: var(--font-mono);
   font-size: 11px;
@@ -551,6 +584,24 @@
   color: var(--carbon);
   background: var(--lime);
   border-color: var(--lime);
+}
+
+.cam-btn.accent {
+  color: var(--lime);
+  border-color: rgba(165, 214, 111, 0.45);
+}
+
+.cam-btn.accent:hover {
+  background: rgba(165, 214, 111, 0.12);
+  border-color: var(--lime);
+  color: var(--lime);
+}
+
+.cloud-msg {
+  font-size: 9px;
+  letter-spacing: 0.18em;
+  color: var(--lime);
+  align-self: center;
 }
 
 /* ---------- Footer ---------- */
