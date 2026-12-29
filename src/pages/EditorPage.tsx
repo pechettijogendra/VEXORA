@@ -143,6 +143,7 @@ export function EditorPage() {
             cfg.slotTextures && typeof cfg.slotTextures === 'object'
               ? (cfg.slotTextures as never)
               : useConfigStore.getState().slotTextures,
+          envHdri: typeof cfg.envHdri === 'string' ? cfg.envHdri : null,
           savedViews: Array.isArray(cfg.savedViews)
             ? (cfg.savedViews as never)
             : useConfigStore.getState().savedViews,
@@ -190,6 +191,7 @@ export function EditorPage() {
             materialPresets: s.materialPresets,
             variants: s.variants,
             slotTextures: s.slotTextures,
+            envHdri: s.envHdri,
             savedViews: s.savedViews,
             extraModels: s.extraModels,
           },

@@ -112,6 +112,7 @@ async function hydrateStore(p: Project) {
         typeof lt?.envIntensity === 'number' ? lt.envIntensity : 0.6,
     },
     hiddenNodes: Array.isArray(hn) ? (hn as string[]) : [],
+    envHdri: typeof cfg.envHdri === 'string' ? cfg.envHdri : null,
     slotTextures:
       cfg.slotTextures && typeof cfg.slotTextures === 'object'
         ? (cfg.slotTextures as never)

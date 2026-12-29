@@ -67,6 +67,7 @@ export interface HistoryState {
   nodeTransforms: Record<string, NodeTransform>
   hiddenNodes: string[]
   slotTextures: Record<string, SlotTextures>
+  envHdri: string | null
 }
 
 export interface MaterialSlot {
@@ -91,7 +92,12 @@ export interface LookPreset {
 }
 
 /** Texture map kinds that can be assigned per material slot. */
-export type TextureKind = 'map' | 'roughnessMap' | 'metalnessMap' | 'normalMap'
+export type TextureKind =
+  | 'map'
+  | 'roughnessMap'
+  | 'metalnessMap'
+  | 'normalMap'
+  | 'aoMap'
 
 /** Portable texture refs per slot: `tex:<storage-path>` or blob:/http URL. */
 export type SlotTextures = Partial<Record<TextureKind, string>>
@@ -145,6 +151,10 @@ interface ConfigState extends ConfigSnapshot {
   applyLook: (look: LookSnapshot) => void
   slotTextures: Record<string, SlotTextures>
   setSlotTexture: (slotId: string, kind: TextureKind, ref: string | null) => void
+  /** Replace a slot's whole texture assignment in ONE history step. */
+  setSlotTextures: (slotId: string, patch: SlotTextures) => void
+  envHdri: string | null
+  setEnvHdri: (id: string | null) => void
   savedViews: SavedView[]
   saveView: (name: string, position: [number, number, number], target: [number, number, number]) => void
   deleteView: (id: string) => void
@@ -196,6 +206,7 @@ const snapshot = (s: ConfigState): HistoryState => ({
   slotTextures: Object.fromEntries(
     Object.entries(s.slotTextures).map(([k, v]) => [k, { ...v }]),
   ),
+  envHdri: s.envHdri,
 })
 
 /** Fields a history step may patch. */
@@ -256,6 +267,7 @@ export const useConfigStore = create<ConfigState>()(
         materialPresets: [],
         variants: [],
         slotTextures: {},
+        envHdri: null,
         savedViews: [],
         extraModels: [],
 
@@ -302,6 +314,16 @@ export const useConfigStore = create<ConfigState>()(
           if (Object.keys(next[slotId]).length === 0) delete next[slotId]
           commit({ slotTextures: next })
         },
+        setSlotTextures: (slotId, patch) => {
+          const next: Record<string, SlotTextures> = { ...get().slotTextures }
+          const clean = Object.fromEntries(
+            Object.entries(patch).filter(([, v]) => typeof v === 'string' && v),
+          ) as SlotTextures
+          if (Object.keys(clean).length === 0) delete next[slotId]
+          else next[slotId] = clean
+          commit({ slotTextures: next })
+        },
+        setEnvHdri: (envHdri) => commit({ envHdri }),
 
         saveMaterialPreset: (name) => {
           const s = get()
@@ -438,6 +460,7 @@ export const useConfigStore = create<ConfigState>()(
         materialPresets: s.materialPresets,
         variants: s.variants,
         slotTextures: s.slotTextures,
+        envHdri: s.envHdri,
         savedViews: s.savedViews,
         extraModels: s.extraModels,
       }),
@@ -472,6 +495,7 @@ export function exportConfig() {
     materialPresets: s.materialPresets,
     variants: s.variants,
     slotTextures: s.slotTextures,
+    envHdri: s.envHdri,
     savedViews: s.savedViews,
     extraModels: s.extraModels,
     modelUrl: s.modelUrl?.startsWith('blob:') ? null : s.modelUrl,

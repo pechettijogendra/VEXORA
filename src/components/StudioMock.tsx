@@ -4,6 +4,7 @@ import { ContactShadows, OrbitControls, useProgress } from '@react-three/drei'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
 import * as THREE from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
+import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js'
 import type { Group, Material, MeshStandardMaterial, Object3D } from 'three'
 import { gsap } from '../lib/gsap'
 import { Scene } from './Scene'
@@ -47,6 +48,14 @@ import {
   uploadTexture,
   type AssetItem,
 } from '../lib/assets'
+import {
+  hdriUrl,
+  listHdri,
+  resolveAcgMaps,
+  searchAcg,
+  type AcgAsset,
+  type HdriAsset,
+} from '../lib/freeAssets'
 
 const FALLBACK_COMPONENTS = ['MF_UPPER', 'MF_SOLE', 'MF_LACES', 'MF_TONGUE', 'MF_LOGO']
 const SWATCHES = ['#111311', '#F5F5F0', '#A5D66F', '#898D88', '#B4552D']
@@ -187,20 +196,75 @@ function FocusControls({ target }: { target: THREE.Vector3 | null }) {
   return null
 }
 
-/** Procedural studio IBL (no HDR file needed) + intensity control. */
-function StudioEnvironment({ intensity }: { intensity: number }) {
+/**
+ * Image-based lighting: procedural RoomEnvironment by default, or a real
+ * Poly Haven HDRI (.hdr → PMREM) when `hdriId` is set. Falls back to the
+ * procedural env if the HDR fetch/load fails. `bgColor` restores the solid
+ * backdrop when the HDRI is removed.
+ */
+function StudioEnvironment({
+  intensity,
+  hdriId,
+  bgColor,
+}: {
+  intensity: number
+  hdriId: string | null
+  bgColor: string
+}) {
   const scene = useThree((s) => s.scene)
   const gl = useThree((s) => s.gl)
+  // Latest bg color via ref — keeps it out of the effect deps so switching
+  // backdrop presets doesn't reload the HDRI.
+  const bgRef = useRef(bgColor)
+  bgRef.current = bgColor
+
   useEffect(() => {
     const pmrem = new THREE.PMREMGenerator(gl)
-    const tex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture
-    scene.environment = tex
+    let cancelled = false
+    let envTex: THREE.Texture | null = null
+    let hdriTex: THREE.Texture | null = null
+    let roomTex: THREE.Texture | null = null
+
+    const applyRoom = () => {
+      if (cancelled || envTex) return
+      roomTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture
+      scene.environment = roomTex
+    }
+
+    if (!hdriId) {
+      applyRoom()
+    } else {
+      void (async () => {
+        try {
+          const url = await hdriUrl(hdriId)
+          if (cancelled) return
+          const tex = await new RGBELoader().loadAsync(url)
+          if (cancelled) {
+            tex.dispose()
+            return
+          }
+          tex.mapping = THREE.EquirectangularReflectionMapping
+          hdriTex = tex
+          envTex = pmrem.fromEquirectangular(tex).texture
+          scene.environment = envTex
+          scene.background = tex // HDRI doubles as the backdrop
+        } catch {
+          applyRoom()
+        }
+      })()
+    }
+
     return () => {
+      cancelled = true
       scene.environment = null
-      tex.dispose()
+      scene.background = new THREE.Color(bgRef.current)
+      envTex?.dispose()
+      hdriTex?.dispose()
+      roomTex?.dispose()
       pmrem.dispose()
     }
-  }, [gl, scene])
+  }, [hdriId, gl, scene])
+
   useEffect(() => {
     scene.environmentIntensity = intensity
   }, [scene, intensity])
@@ -405,6 +469,7 @@ export function StudioMock({
   const materialPresets = useConfigStore((s) => s.materialPresets)
   const variants = useConfigStore((s) => s.variants)
   const slotTextures = useConfigStore((s) => s.slotTextures)
+  const envHdri = useConfigStore((s) => s.envHdri)
   const savedViews = useConfigStore((s) => s.savedViews)
   const extraModels = useConfigStore((s) => s.extraModels)
   const {
@@ -429,6 +494,8 @@ export function StudioMock({
     deleteVariant,
     applyLook,
     setSlotTexture,
+    setSlotTextures,
+    setEnvHdri,
     saveView,
     deleteView,
     addExtraModel,
@@ -470,6 +537,15 @@ export function StudioMock({
   const [presetName, setPresetName] = useState('')
   const [variantName, setVariantName] = useState('')
   const [texKind, setTexKind] = useState<TextureKind>('map')
+  const [freeOpen, setFreeOpen] = useState(false)
+  const [acgQuery, setAcgQuery] = useState('')
+  const [acgResults, setAcgResults] = useState<AcgAsset[]>([])
+  const [acgLoading, setAcgLoading] = useState(false)
+  const [acgError, setAcgError] = useState('')
+  const [hdriOpen, setHdriOpen] = useState(false)
+  const [hdriQuery, setHdriQuery] = useState('')
+  const [hdriResults, setHdriResults] = useState<HdriAsset[]>([])
+  const [hdriLoading, setHdriLoading] = useState(false)
   const texInputRef = useRef<HTMLInputElement>(null)
   const camApi = useRef<CameraApi | null>(null)
   const recRef = useRef<MediaRecorder | null>(null)
@@ -757,7 +833,13 @@ export function StudioMock({
     if (!modelUrl || slots.length === 0) return
     let cancelled = false
     const loader = new THREE.TextureLoader()
-    const TEX_KINDS: TextureKind[] = ['map', 'roughnessMap', 'metalnessMap', 'normalMap']
+    const TEX_KINDS: TextureKind[] = [
+      'map',
+      'roughnessMap',
+      'metalnessMap',
+      'normalMap',
+      'aoMap',
+    ]
 
     const resolve = async (ref: string): Promise<string | null> => {
       if (ref.startsWith('tex:')) {
@@ -778,6 +860,18 @@ export function StudioMock({
     void (async () => {
       for (const slot of slots) {
         const assign = slotTextures[slot.id]
+        // ambientCG library sets are stored as `acg:<id>` on the color slot
+        // and expand to a full map set (zip → object URLs, cached per session)
+        let acgMaps: Partial<Record<TextureKind, string>> | null = null
+        if (assign?.map?.startsWith('acg:')) {
+          try {
+            acgMaps = await resolveAcgMaps(assign.map.slice(4))
+          } catch {
+            acgMaps = {}
+          }
+          if (cancelled) return
+        }
+        const eff = acgMaps ?? assign
         const mats = registryRef.current.get(slot.id) ?? []
         for (const mat of mats) {
           const m = mat as unknown as MeshStandardMaterial & {
@@ -789,10 +883,11 @@ export function StudioMock({
               roughnessMap: m.roughnessMap ?? null,
               metalnessMap: m.metalnessMap ?? null,
               normalMap: m.normalMap ?? null,
+              aoMap: m.aoMap ?? null,
             }
           }
           for (const kind of TEX_KINDS) {
-            const ref = assign?.[kind]
+            const ref = eff?.[kind]
             const orig = m.userData.origMaps[kind] ?? null
             if (!ref) {
               // No override — restore whatever the GLB shipped with
@@ -810,6 +905,14 @@ export function StudioMock({
               tex.colorSpace =
                 kind === 'map' ? THREE.SRGBColorSpace : THREE.NoColorSpace
               if (kind === 'normalMap') m.normalScale?.set(1, 1)
+              if (kind === 'aoMap') {
+                // GLTFs usually ship only TEXCOORD_0 — pin AO to it
+                try {
+                  ;(tex as unknown as { channel: number }).channel = 0
+                } catch {
+                  /* older three — aoMap stays on default channel */
+                }
+              }
               ;(m as unknown as Record<string, unknown>)[kind] = tex
             } catch {
               /* unreadable texture — keep previous map */
@@ -830,6 +933,56 @@ export function StudioMock({
     const t = window.setInterval(() => setTexTick((n) => n + 1), 50 * 60 * 1000)
     return () => window.clearInterval(t)
   }, [])
+
+  /* ---------- Free libraries (ambientCG textures / Poly Haven HDRI) ---------- */
+
+  const searchFree = async () => {
+    setAcgLoading(true)
+    setAcgError('')
+    try {
+      setAcgResults(await searchAcg(acgQuery))
+    } catch {
+      setAcgError('LIBRARY UNAVAILABLE')
+    } finally {
+      setAcgLoading(false)
+    }
+  }
+
+  const openFree = () => {
+    setFreeOpen(true)
+    if (acgResults.length === 0 && !acgLoading) void searchFree()
+  }
+
+  const applyAcg = (a: AcgAsset) => {
+    const slotId = slots[component]?.id
+    if (!slotId) return
+    // `acg:<id>` on the color slot expands to the full map set at render
+    setSlotTextures(slotId, { map: `acg:${a.id}` })
+    setFreeOpen(false)
+    setCloudMsg(`LIBRARY · ${a.name.toUpperCase().slice(0, 30)}`)
+  }
+
+  const searchHdri = async () => {
+    setHdriLoading(true)
+    try {
+      setHdriResults(await listHdri(hdriQuery))
+    } catch {
+      setHdriResults([])
+    } finally {
+      setHdriLoading(false)
+    }
+  }
+
+  const openHdri = () => {
+    setHdriOpen(true)
+    if (hdriResults.length === 0 && !hdriLoading) void searchHdri()
+  }
+
+  const pickHdri = (h: HdriAsset) => {
+    setEnvHdri(h.id)
+    setHdriOpen(false)
+    setCloudMsg(`ENV · ${h.name.toUpperCase().slice(0, 30)}`)
+  }
 
   const uploadSlotTexture = async (file: File) => {
     const slot = slots[component]
@@ -1372,7 +1525,11 @@ export function StudioMock({
                       <fog attach="fog" args={['#0c0e0c', 14, 26]} />
                     )}
                     <LightRig preset={lighting} tune={lightTune} />
-                    <StudioEnvironment intensity={lightTune.envIntensity} />
+                    <StudioEnvironment
+                      intensity={lightTune.envIntensity}
+                      hdriId={envHdri}
+                      bgColor={ENV_BG[envPreset as EnvPreset] ?? ENV_BG.CARBON}
+                    />
                     <FocusControls target={focusTarget} />
                     <Suspense fallback={null}>
                       {modelUrl ? (
@@ -1578,73 +1735,115 @@ export function StudioMock({
                 </label>
               </div>
 
-              {modelUrl && slots.length > 0 && (
-                <>
-                  <p className="panel-label mono">
-                    TEXTURES / {activeLabel}
-                  </p>
-                  <div className="tex-rows">
-                    {(['map', 'roughnessMap', 'metalnessMap', 'normalMap'] as TextureKind[]).map(
-                      (kind) => {
-                        const slotId = slots[component]?.id
-                        const ref = slotId ? slotTextures[slotId]?.[kind] : undefined
-                        const texName = ref
-                          ? decodeURIComponent(ref.split('/').pop() ?? ref)
-                              .replace(/^\d+-/, '')
-                          : null
-                        return (
-                          <div key={kind} className="tex-row">
-                            <span className="mono tex-kind">
-                              {kind === 'map'
-                                ? 'COLOR'
-                                : kind === 'roughnessMap'
-                                  ? 'ROUGH'
-                                  : kind === 'metalnessMap'
-                                    ? 'METAL'
-                                    : 'NORMAL'}
-                            </span>
-                            <span className="mono tex-name" title={texName ?? undefined}>
-                              {texName ?? '—'}
-                            </span>
-                            <button
-                              className="cam-btn mono tex-up"
-                              onClick={() => {
-                                setTexKind(kind)
-                                texInputRef.current?.click()
-                              }}
-                            >
-                              UP
-                            </button>
-                            {ref && (
+              {modelUrl && slots.length > 0 && (() => {
+                const slotId = slots[component]?.id
+                const assign = slotId ? slotTextures[slotId] : undefined
+                const acgId = assign?.map?.startsWith('acg:')
+                  ? assign.map.slice(4)
+                  : null
+                return (
+                  <>
+                    <p className="panel-label mono">
+                      TEXTURES / {activeLabel}
+                    </p>
+                    {acgId ? (
+                      <div className="tex-rows">
+                        <div className="tex-row tex-acg">
+                          <span className="mono tex-kind">LIB</span>
+                          <span className="mono tex-name" title={acgId}>
+                            {acgId}
+                          </span>
+                          <button
+                            className="preset-del mono"
+                            aria-label="Remove library texture set"
+                            onClick={() => {
+                              if (slotId) setSlotTextures(slotId, {})
+                            }}
+                          >
+                            ×
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="tex-rows">
+                        {(
+                          [
+                            'map',
+                            'roughnessMap',
+                            'metalnessMap',
+                            'normalMap',
+                            'aoMap',
+                          ] as TextureKind[]
+                        ).map((kind) => {
+                          const ref = slotId ? assign?.[kind] : undefined
+                          const texName = ref
+                            ? decodeURIComponent(ref.split('/').pop() ?? ref)
+                                .replace(/^\d+-/, '')
+                            : null
+                          return (
+                            <div key={kind} className="tex-row">
+                              <span className="mono tex-kind">
+                                {kind === 'map'
+                                  ? 'COLOR'
+                                  : kind === 'roughnessMap'
+                                    ? 'ROUGH'
+                                    : kind === 'metalnessMap'
+                                      ? 'METAL'
+                                      : kind === 'normalMap'
+                                        ? 'NORMAL'
+                                        : 'AO'}
+                              </span>
+                              <span className="mono tex-name" title={texName ?? undefined}>
+                                {texName ?? '—'}
+                              </span>
                               <button
-                                className="preset-del mono"
-                                aria-label={`Remove ${kind} texture`}
+                                className="cam-btn mono tex-up"
                                 onClick={() => {
-                                  if (slotId) setSlotTexture(slotId, kind, null)
+                                  setTexKind(kind)
+                                  texInputRef.current?.click()
                                 }}
                               >
-                                ×
+                                UP
                               </button>
-                            )}
-                          </div>
-                        )
-                      },
+                              {ref && (
+                                <button
+                                  className="preset-del mono"
+                                  aria-label={`Remove ${kind} texture`}
+                                  onClick={() => {
+                                    if (slotId) setSlotTexture(slotId, kind, null)
+                                  }}
+                                >
+                                  ×
+                                </button>
+                              )}
+                            </div>
+                          )
+                        })}
+                      </div>
                     )}
-                  </div>
-                  <input
-                    ref={texInputRef}
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    hidden
-                    onChange={(e) => {
-                      const f = e.target.files?.[0]
-                      if (f) void uploadSlotTexture(f)
-                      e.target.value = ''
-                    }}
-                  />
-                  <p className="mono preset-empty">PNG / JPG / WEBP · MAX 8MB · REQUIRES SIGN-IN</p>
-                </>
-              )}
+                    <div className="preset-save">
+                      <button className="cam-btn mono" onClick={openFree}>
+                        FREE LIBRARY
+                      </button>
+                    </div>
+                    <input
+                      ref={texInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      hidden
+                      onChange={(e) => {
+                        const f = e.target.files?.[0]
+                        if (f) void uploadSlotTexture(f)
+                        e.target.value = ''
+                      }}
+                    />
+                    <p className="mono preset-empty">
+                      PNG / JPG / WEBP · MAX 8MB · REQUIRES SIGN-IN · LIBRARY SETS
+                      APPLY ALL MAPS
+                    </p>
+                  </>
+                )
+              })()}
 
               {selectedNode && selT && (
                 <>
@@ -1757,7 +1956,25 @@ export function StudioMock({
                 >
                   ROTATE {autoRotate ? 'ON' : 'OFF'}
                 </button>
+                <button className="panel-item mono" onClick={openHdri}>
+                  HDRI {envHdri ? '· ON' : ''}
+                </button>
               </div>
+              {envHdri && (
+                <div className="tex-row">
+                  <span className="mono tex-kind">ENV</span>
+                  <span className="mono tex-name" title={envHdri}>
+                    {envHdri}
+                  </span>
+                  <button
+                    className="preset-del mono"
+                    aria-label="Remove HDRI environment"
+                    onClick={() => setEnvHdri(null)}
+                  >
+                    ×
+                  </button>
+                </div>
+              )}
               <p className="panel-label mono">QUALITY</p>
               <div className="finishes">
                 {(['LOW', 'BALANCED', 'HIGH'] as Quality[]).map((q) => (
@@ -1991,6 +2208,91 @@ export function StudioMock({
           </div>
         </div>
       </Reveal>
+
+      {freeOpen && (
+        <Modal title="Free texture library · ambientCG (CC0)" onClose={() => setFreeOpen(false)}>
+          <div className="preset-save">
+            <input
+              className="preset-input mono"
+              placeholder="SEARCH — FABRIC, METAL, WOOD…"
+              value={acgQuery}
+              onChange={(e) => setAcgQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void searchFree()
+              }}
+            />
+            <button className="cam-btn mono" onClick={() => void searchFree()}>
+              GO
+            </button>
+          </div>
+          {acgError && <p className="mono preset-empty">{acgError}</p>}
+          {acgLoading ? (
+            <p className="mono page-note">LOADING…</p>
+          ) : (
+            <div className="asset-grid">
+              {acgResults.map((a) => (
+                <button
+                  key={a.id}
+                  className="asset-cell"
+                  onClick={() => applyAcg(a)}
+                  title={a.name}
+                >
+                  <img src={a.thumb} alt={a.name} loading="lazy" />
+                  <span className="mono">{a.name.toUpperCase()}</span>
+                </button>
+              ))}
+              {acgResults.length === 0 && !acgError && (
+                <p className="mono page-note">NO RESULTS</p>
+              )}
+            </div>
+          )}
+          <p className="mono preset-empty">
+            APPLIES COLOR + ROUGHNESS + NORMAL + AO MAPS · 1K JPG
+          </p>
+        </Modal>
+      )}
+
+      {hdriOpen && (
+        <Modal title="Free environments · Poly Haven (CC0)" onClose={() => setHdriOpen(false)}>
+          <div className="preset-save">
+            <input
+              className="preset-input mono"
+              placeholder="SEARCH — STUDIO, CITY, FOREST…"
+              value={hdriQuery}
+              onChange={(e) => setHdriQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void searchHdri()
+              }}
+            />
+            <button className="cam-btn mono" onClick={() => void searchHdri()}>
+              GO
+            </button>
+          </div>
+          {hdriLoading ? (
+            <p className="mono page-note">LOADING…</p>
+          ) : (
+            <div className="asset-grid">
+              {hdriResults.map((h) => (
+                <button
+                  key={h.id}
+                  className={`asset-cell ${envHdri === h.id ? 'active' : ''}`}
+                  onClick={() => pickHdri(h)}
+                  title={h.categories.join(' · ')}
+                >
+                  <img src={h.thumb} alt={h.name} loading="lazy" />
+                  <span className="mono">{h.name.toUpperCase()}</span>
+                </button>
+              ))}
+              {hdriResults.length === 0 && (
+                <p className="mono page-note">NO RESULTS</p>
+              )}
+            </div>
+          )}
+          <p className="mono preset-empty">
+            1K HDR · REAL IMAGE-BASED LIGHTING + BACKDROP
+          </p>
+        </Modal>
+      )}
 
       {viewsOpen && (
         <Modal title="Saved camera views" onClose={() => setViewsOpen(false)}>

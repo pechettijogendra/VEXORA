@@ -2314,3 +2314,57 @@
   cursor: default;
   border-style: dashed;
 }
+
+/* ============ FREE ASSET LIBRARIES ============ */
+
+.asset-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+  gap: 8px;
+  max-height: 50svh;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.asset-cell {
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  padding: 0;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s, transform 0.15s;
+}
+
+.asset-cell:hover {
+  border-color: var(--carbon);
+  transform: translateY(-1px);
+}
+
+.asset-cell.active {
+  border-color: var(--lime);
+  box-shadow: inset 0 0 0 1px var(--lime);
+}
+
+.asset-cell img {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  display: block;
+  background: var(--carbon);
+}
+
+.asset-cell span {
+  font-size: 8px;
+  letter-spacing: 0.1em;
+  color: var(--text);
+  padding: 6px 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tex-acg {
+  border-style: dashed;
+}
