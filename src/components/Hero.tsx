@@ -44,9 +44,12 @@ export function Hero() {
   const onModelReady = useCallback(() => {}, [])
 
   useEffect(() => {
-    gsap.from('.nav', { yPercent: -100, duration: 0.9, ease: 'power3.out' })
-
     const ctx = gsap.context(() => {
+      gsap.fromTo(
+        '.nav',
+        { yPercent: -100 },
+        { yPercent: 0, duration: 0.9, ease: 'power3.out' },
+      )
       gsap.from('.eyebrow', {
         opacity: 0,
         y: 20,

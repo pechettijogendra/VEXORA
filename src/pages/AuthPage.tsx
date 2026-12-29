@@ -79,20 +79,23 @@ export function AuthPage() {
 
   // Cinematic entrance
   useEffect(() => {
-    gsap.from('.auth-hero-inner > *', {
-      opacity: 0,
-      y: 28,
-      duration: 0.9,
-      stagger: 0.1,
-      ease: 'power3.out',
+    const ctx = gsap.context(() => {
+      gsap.from('.auth-hero-inner > *', {
+        opacity: 0,
+        y: 28,
+        duration: 0.9,
+        stagger: 0.1,
+        ease: 'power3.out',
+      })
+      gsap.from('.auth-panel-card', {
+        opacity: 0,
+        y: 24,
+        duration: 0.8,
+        delay: 0.3,
+        ease: 'power3.out',
+      })
     })
-    gsap.from('.auth-panel-card', {
-      opacity: 0,
-      y: 24,
-      duration: 0.8,
-      delay: 0.3,
-      ease: 'power3.out',
-    })
+    return () => ctx.revert()
   }, [])
 
   const onGoogle = () => {
