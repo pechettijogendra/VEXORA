@@ -845,6 +845,70 @@ function AnimDriver({
   return null
 }
 
+/** Click-to-select: raycasts on click (ignoring drags) and maps the hit
+ *  object back to its SceneNode, so viewport picking matches the
+ *  hierarchy and auto-selects the node's material slot. */
+function ViewportPicker({
+  nodeById,
+  onPick,
+}: {
+  nodeById: RefObject<Map<string, SceneNode>>
+  onPick: (node: SceneNode | null) => void
+}) {
+  const gl = useThree((s) => s.gl)
+  const scene = useThree((s) => s.scene)
+  const camera = useThree((s) => s.camera)
+  const raycaster = useThree((s) => s.raycaster)
+  const pickRef = useRef(onPick)
+  useEffect(() => {
+    pickRef.current = onPick
+  }, [onPick])
+
+  useEffect(() => {
+    const el = gl.domElement
+    let downX = 0
+    let downY = 0
+    const onDown = (e: PointerEvent) => {
+      if (e.button === 0) {
+        downX = e.clientX
+        downY = e.clientY
+      }
+    }
+    const onUp = (e: PointerEvent) => {
+      if (e.button !== 0) return
+      // Ignore orbit/pan/gizmo drags — only true clicks select.
+      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) return
+      const rect = el.getBoundingClientRect()
+      const ndc = new THREE.Vector2(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1,
+      )
+      raycaster.setFromCamera(ndc, camera)
+      const hits = raycaster.intersectObjects(scene.children, true)
+      const map = nodeById.current
+      for (const hit of hits) {
+        let o: THREE.Object3D | null = hit.object
+        while (o) {
+          const node = map.get(o.uuid)
+          if (node) {
+            pickRef.current(node)
+            return
+          }
+          o = o.parent
+        }
+      }
+      pickRef.current(null)
+    }
+    el.addEventListener('pointerdown', onDown)
+    el.addEventListener('pointerup', onUp)
+    return () => {
+      el.removeEventListener('pointerdown', onDown)
+      el.removeEventListener('pointerup', onUp)
+    }
+  }, [gl, scene, camera, raycaster, nodeById])
+  return null
+}
+
 /** Highlights the selected node's materials with a lime emissive so the
  *  active object reads clearly in the viewport. Restores on deselect. */
 function SelectionHighlight({ object }: { object: Object3D | null }) {
@@ -1758,6 +1822,19 @@ export function StudioMock({
     }
   }
 
+  // uuid → SceneNode lookup for viewport click-picking.
+  const nodeByIdRef = useRef(new Map<string, SceneNode>())
+  useEffect(() => {
+    const m = new Map<string, SceneNode>()
+    const walk = (list: SceneNode[]) =>
+      list.forEach((n) => {
+        m.set(n.id, n)
+        walk(n.children)
+      })
+    walk(nodes)
+    nodeByIdRef.current = m
+  }, [nodes])
+
   // Undo/redo for hierarchy: re-apply stored transforms + visibility.
   useEffect(() => {
     if (!nodes.length || !nodeMap.size) return
@@ -1851,6 +1928,13 @@ export function StudioMock({
       obj.scale.set(1, 1, 1)
     }
     setSelectedNode(null)
+  }
+
+  /** Viewport click → same selection path as the hierarchy list;
+   *  clicking empty space deselects. */
+  const handleViewportPick = (node: SceneNode | null) => {
+    if (node) selectNode(node)
+    else setSelectedNode(null)
   }
 
   /** Reset active slot color to the model's original material color. */
@@ -2854,6 +2938,10 @@ export function StudioMock({
                     <SpinDriver group={spinGroupRef} spin={spinRef} />
                     <AnimDriver nodeMapRef={nodeMapRef} keysRef={keysRef} anim={animRef} />
                     <RenderBridge api={renderApi} />
+                    <ViewportPicker
+                      nodeById={nodeByIdRef}
+                      onPick={handleViewportPick}
+                    />
                     {!readOnly && (
                       <>
                         <SceneGizmo
