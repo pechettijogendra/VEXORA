@@ -112,6 +112,16 @@ async function hydrateStore(p: Project) {
         typeof lt?.envIntensity === 'number' ? lt.envIntensity : 0.6,
     },
     hiddenNodes: Array.isArray(hn) ? (hn as string[]) : [],
+    slotTextures:
+      cfg.slotTextures && typeof cfg.slotTextures === 'object'
+        ? (cfg.slotTextures as never)
+        : {},
+    savedViews: Array.isArray(cfg.savedViews) ? (cfg.savedViews as never) : [],
+    extraModels: Array.isArray(cfg.extraModels)
+      ? (cfg.extraModels as { ref?: string }[]).filter(
+          (m) => m && typeof m.ref === 'string' && !m.ref.startsWith('blob:'),
+        ) as never
+      : [],
   })
   // Resolve model: bundled paths work publicly; asset:/blob: references
   // are private and fall back to the default scene for anonymous viewers.

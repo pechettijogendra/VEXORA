@@ -2307,3 +2307,10 @@
   font-size: 8px;
   flex-shrink: 0;
 }
+
+/* ============ SCENE MODELS ============ */
+
+.scene-model {
+  cursor: default;
+  border-style: dashed;
+}

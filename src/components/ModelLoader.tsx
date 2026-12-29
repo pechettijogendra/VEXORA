@@ -36,6 +36,10 @@ interface ModelLoaderProps {
   url: string
   onReady: (info: ModelInfo) => void
   groupRef?: Ref<Group>
+  /** Horizontal offset so multiple models sit side by side. */
+  xOffset?: number
+  /** Prefix applied to node names (multi-model scenes). */
+  namePrefix?: string
 }
 
 const prettify = (name: string) =>
@@ -48,9 +52,23 @@ const nodeName = (o: Object3D, fallback: string) =>
   o.name?.trim() || fallback
 
 /** Loads a GLB, auto-frames it, and reports slots + hierarchy + stats. */
-export function ModelLoader({ url, onReady, groupRef }: ModelLoaderProps) {
+export function ModelLoader({ url, onReady, groupRef, xOffset = 0, namePrefix = '' }: ModelLoaderProps) {
   const gltf = useGLTF(url)
-  const object = useMemo(() => SkeletonUtils.clone(gltf.scene), [gltf.scene])
+  const object = useMemo(() => {
+    const cloned = SkeletonUtils.clone(gltf.scene)
+    // SkeletonUtils shares material instances between clones — clone them
+    // per load so multi-model scenes get independent material slots.
+    cloned.traverse((o) => {
+      const mesh = o as THREE.Mesh
+      if (!mesh.isMesh) return
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+      const clonedMats = mats.map((m) => m.clone())
+      mesh.material = Array.isArray(mesh.material)
+        ? clonedMats
+        : clonedMats[0]
+    })
+    return cloned
+  }, [gltf.scene])
 
   const fit = useMemo(() => {
     const box = new THREE.Box3().setFromObject(object)
@@ -119,9 +137,10 @@ export function ModelLoader({ url, onReady, groupRef }: ModelLoaderProps) {
         : o.children.length > 0
           ? 'GROUP'
           : 'OBJECT'
+      const base = nodeName(o, type === 'MESH' ? 'Mesh' : type === 'GROUP' ? 'Group' : 'Node')
       return {
         id: o.uuid,
-        name: nodeName(o, type === 'MESH' ? 'Mesh' : type === 'GROUP' ? 'Group' : 'Node'),
+        name: namePrefix ? `${namePrefix}/${base}` : base,
         type,
         slotId,
         children: o.children.map(buildNode),
@@ -159,10 +178,10 @@ export function ModelLoader({ url, onReady, groupRef }: ModelLoaderProps) {
       nodes,
       nodeMap,
     })
-  }, [object, onReady, fit])
+  }, [object, onReady, fit, namePrefix])
 
   return (
-    <group ref={groupRef} scale={fit.scale} position={fit.offset}>
+    <group ref={groupRef} scale={fit.scale} position={[fit.offset.x + xOffset, fit.offset.y, fit.offset.z]}>
       <primitive object={object} />
     </group>
   )

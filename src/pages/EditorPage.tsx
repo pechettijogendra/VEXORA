@@ -146,6 +146,12 @@ export function EditorPage() {
           savedViews: Array.isArray(cfg.savedViews)
             ? (cfg.savedViews as never)
             : useConfigStore.getState().savedViews,
+          // blob: URLs die with the session — only portable refs survive
+          extraModels: Array.isArray(cfg.extraModels)
+            ? (cfg.extraModels as { ref?: string }[]).filter(
+                (m) => m && typeof m.ref === 'string' && !m.ref.startsWith('blob:'),
+              ) as never
+            : useConfigStore.getState().extraModels,
         })
         setState('ready')
       } catch {
@@ -185,6 +191,7 @@ export function EditorPage() {
             variants: s.variants,
             slotTextures: s.slotTextures,
             savedViews: s.savedViews,
+            extraModels: s.extraModels,
           },
           // Persist the portable asset reference while the resolved signed
           // URL is still the active model; a replaced model stores its URL.

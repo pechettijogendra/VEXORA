@@ -406,6 +406,7 @@ export function StudioMock({
   const variants = useConfigStore((s) => s.variants)
   const slotTextures = useConfigStore((s) => s.slotTextures)
   const savedViews = useConfigStore((s) => s.savedViews)
+  const extraModels = useConfigStore((s) => s.extraModels)
   const {
     setComponent,
     setColor,
@@ -430,6 +431,8 @@ export function StudioMock({
     setSlotTexture,
     saveView,
     deleteView,
+    addExtraModel,
+    removeExtraModel,
     reset,
     undo,
     redo,
@@ -441,6 +444,7 @@ export function StudioMock({
   const mockRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const modelFileRef = useRef<HTMLInputElement>(null)
+  const extraFileRef = useRef<HTMLInputElement>(null)
   const registryRef = useRef<MaterialRegistry>(new Map())
   const [initialColor] = useState(() => useConfigStore.getState().color)
   const [dragging, setDragging] = useState(false)
@@ -474,24 +478,151 @@ export function StudioMock({
   const [batchJob, setBatchJob] = useState<BatchJob | null>(null)
   const [rendering, setRendering] = useState(false)
   const [recording, setRecording] = useState(false)
+  const [resolvedExtras, setResolvedExtras] = useState<Record<string, string>>({})
+  // Per-model load results — merged into one scene for multi-model support
+  const infosRef = useRef(new Map<string, ModelInfo>())
   // Signed texture URLs cached ~50 min (they live 1h); blob:/http pass through
   const texCache = useRef(new Map<string, { url: string; at: number }>())
   const [texTick, setTexTick] = useState(0)
   const { user, signInWithGoogle } = useAuth()
 
+  /** Merge every loaded model into slots/registry/nodes/stats. */
+  const mergeScene = useCallback(() => {
+    const allSlots: { id: string; label: string }[] = []
+    const registry: MaterialRegistry = new Map()
+    const allNodes: SceneNode[] = []
+    const nodeMap: NodeRegistry = new Map()
+    let meshes = 0
+    let triangles = 0
+    let dims = { x: 0, y: 0, z: 0 }
+    const extras = useConfigStore.getState().extraModels
+    const nameOf = (key: string) =>
+      key === 'primary' ? 'PRIMARY' : (extras.find((m) => m.id === key)?.name ?? 'MODEL')
+
+    for (const [key, info] of infosRef.current) {
+      const isPrimary = key === 'primary'
+      const name = nameOf(key)
+      for (const s of info.slots) {
+        allSlots.push({
+          ...s,
+          label: isPrimary ? s.label : `${name} · ${s.label}`,
+        })
+        const mats = info.registry.get(s.id) ?? []
+        const existing = registry.get(s.id)
+        if (existing) existing.push(...mats)
+        else registry.set(s.id, [...mats])
+      }
+      if (isPrimary) {
+        allNodes.push(...info.nodes)
+      } else {
+        // Extra models sit under a named group root in the hierarchy
+        allNodes.push({
+          id: `model-${key}`,
+          name,
+          type: 'GROUP',
+          slotId: null,
+          children: info.nodes,
+        })
+      }
+      for (const [id, obj] of info.nodeMap) nodeMap.set(id, obj)
+      meshes += info.stats.meshes
+      triangles += info.stats.triangles
+      if (isPrimary) dims = info.stats.dimensions
+    }
+
+    registryRef.current = registry
+    setSlots(allSlots)
+    setStats({
+      meshes,
+      materials: allSlots.length,
+      triangles,
+      dimensions: dims,
+    })
+    setNodes(allNodes)
+    setNodeMap(nodeMap)
+    setSelectedNode(null)
+  }, [setSlots])
+
+  // Callbacks must be referentially stable per model key — ModelLoader's
+  // effect depends on `onReady`, so a fresh closure each render would loop.
+  const readyCache = useRef(new Map<string, (info: ModelInfo) => void>())
   const onModelReady = useCallback(
-    (info: ModelInfo) => {
-      registryRef.current = info.registry
-      setSlots(info.slots)
-      setStats(info.stats)
-      setNodes(info.nodes)
-      setNodeMap(info.nodeMap)
-      setSelectedNode(null)
-      // Persisted node transforms + visibility are re-applied by the
-      // sync effect keyed on nodeTransforms/hiddenNodes.
+    (key: string) => {
+      let cb = readyCache.current.get(key)
+      if (!cb) {
+        cb = (info: ModelInfo) => {
+          infosRef.current.set(key, info)
+          mergeScene()
+          // Persisted node transforms + visibility are re-applied by the
+          // sync effect keyed on nodeTransforms/hiddenNodes.
+        }
+        readyCache.current.set(key, cb)
+      }
+      return cb
     },
-    [setSlots],
+    [mergeScene],
   )
+
+  // Resolve extra-model refs (`asset:` → signed URL) for rendering
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      const next: Record<string, string> = {}
+      for (const m of extraModels) {
+        if (m.ref.startsWith('asset:')) {
+          try {
+            next[m.id] = await modelSignedUrl(m.ref.slice(6))
+          } catch {
+            /* unresolvable asset — skipped */
+          }
+        } else {
+          next[m.id] = m.ref
+        }
+      }
+      if (!cancelled) setResolvedExtras(next)
+    })()
+    return () => {
+      cancelled = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [extraModels, texTick])
+
+  // Primary model swap → drop its stale load info before the new one arrives
+  useEffect(() => {
+    infosRef.current.delete('primary')
+    mergeScene()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modelUrl])
+
+  const removeExtra = (id: string) => {
+    infosRef.current.delete(id)
+    mergeScene()
+    removeExtraModel(id)
+  }
+
+  /** Add an uploaded GLB as an extra scene model (does not replace primary). */
+  const addExtraFile = async (file: File) => {
+    if (!/\.(glb|gltf)$/i.test(file.name)) return
+    if (file.size === 0 || file.size > MAX_MODEL_BYTES) {
+      setCloudMsg('MODEL MUST BE 1B–50MB')
+      return
+    }
+    const v = await validateModelFile(file)
+    if (!v.ok) {
+      setCloudMsg(v.reason ?? 'INVALID MODEL FILE')
+      return
+    }
+    addExtraModel(URL.createObjectURL(file), file.name.replace(/\.glb?$|\.gltf$/i, ''))
+    setCloudMsg('MODEL ADDED TO SCENE')
+  }
+
+  // Extra models render side-by-side; the row is centered on the origin
+  const extraList = extraModels
+    .map((m) => ({ ...m, url: resolvedExtras[m.id] }))
+    .filter((m) => m.url)
+  const modelCount = (modelUrl ? 1 : 0) + extraList.length
+  const modelOffset = (i: number) =>
+    modelCount > 1 ? (i - (modelCount - 1) / 2) * 3.4 : 0
 
   /** Materials targeted by color/finish edits for the active slot. */
   const activeMaterials = (): Material[] => {
@@ -1188,6 +1319,30 @@ export function StudioMock({
                   </span>
                 </div>
               )}
+              {!readOnly && (modelUrl || extraModels.length > 0) && (
+                <>
+                  <p className="panel-label mono">SCENE MODELS</p>
+                  {modelUrl && (
+                    <div className="preset-row">
+                      <span className="panel-item mono scene-model">PRIMARY</span>
+                    </div>
+                  )}
+                  {extraModels.map((m) => (
+                    <div key={m.id} className="preset-row">
+                      <span className="panel-item mono scene-model" title={m.name}>
+                        {m.name.toUpperCase()}
+                      </span>
+                      <button
+                        className="preset-del mono"
+                        aria-label={`Remove ${m.name}`}
+                        onClick={() => removeExtra(m.id)}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </>
+              )}
             </aside>
 
             <div
@@ -1223,16 +1378,26 @@ export function StudioMock({
                       {modelUrl ? (
                         <ModelLoader
                           url={modelUrl}
-                          onReady={onModelReady}
+                          onReady={onModelReady('primary')}
                           groupRef={groupRef}
+                          xOffset={modelOffset(0)}
                         />
-                      ) : (
+                      ) : extraList.length === 0 ? (
                         <Scene
                           groupRef={groupRef}
                           bodyMatRef={bodyMat}
                           bodyColor={initialColor}
                         />
-                      )}
+                      ) : null}
+                      {extraList.map((m, i) => (
+                        <ModelLoader
+                          key={m.id}
+                          url={m.url}
+                          onReady={onModelReady(m.id)}
+                          xOffset={modelOffset(i + 1)}
+                          namePrefix={m.name}
+                        />
+                      ))}
                     </Suspense>
                     {modelUrl && showShadows && (
                       <ContactShadows
@@ -1741,6 +1906,15 @@ export function StudioMock({
               >
                 LOAD GLB
               </button>
+              {!readOnly && (
+                <button
+                  className="cam-btn mono"
+                  onClick={() => extraFileRef.current?.click()}
+                  title="Add another model to the scene"
+                >
+                  + MODEL
+                </button>
+              )}
               <button className="cam-btn mono" onClick={exportConfig}>
                 EXPORT JSON
               </button>
@@ -1788,6 +1962,17 @@ export function StudioMock({
                 onChange={(e) => {
                   const f = e.target.files?.[0]
                   if (f) void loadModelFile(f)
+                  e.target.value = ''
+                }}
+              />
+              <input
+                ref={extraFileRef}
+                type="file"
+                accept=".glb,.gltf"
+                hidden
+                onChange={(e) => {
+                  const f = e.target.files?.[0]
+                  if (f) void addExtraFile(f)
                   e.target.value = ''
                 }}
               />
@@ -1863,16 +2048,28 @@ export function StudioMock({
           ) : (
             <div className="asset-pick-list">
               {assets.map((a) => (
-                <button
-                  key={a.path}
-                  className="panel-item mono"
-                  onClick={() => void pickAsset(a)}
-                >
-                  {a.name}
-                  <span className="asset-pick-size">
-                    {(a.size / 1024 / 1024).toFixed(1)} MB
-                  </span>
-                </button>
+                <div key={a.path} className="preset-row">
+                  <button
+                    className="panel-item mono"
+                    onClick={() => void pickAsset(a)}
+                  >
+                    {a.name}
+                    <span className="asset-pick-size">
+                      {(a.size / 1024 / 1024).toFixed(1)} MB
+                    </span>
+                  </button>
+                  <button
+                    className="cam-btn mono tex-up"
+                    title="Add to scene alongside current model"
+                    onClick={() => {
+                      addExtraModel(`asset:${a.path}`, a.name)
+                      setAssetsOpen(false)
+                      setCloudMsg('MODEL ADDED TO SCENE')
+                    }}
+                  >
+                    ADD
+                  </button>
+                </div>
               ))}
             </div>
           )}

@@ -104,6 +104,14 @@ export interface SavedView {
   target: [number, number, number]
 }
 
+/** An additional model loaded into the scene alongside the primary one. */
+export interface SceneModel {
+  id: string
+  name: string
+  /** Portable ref: `asset:<path>`, `/models/…`, http(s), or blob:. */
+  ref: string
+}
+
 interface ConfigState extends ConfigSnapshot {
   past: HistoryState[]
   future: HistoryState[]
@@ -140,6 +148,9 @@ interface ConfigState extends ConfigSnapshot {
   savedViews: SavedView[]
   saveView: (name: string, position: [number, number, number], target: [number, number, number]) => void
   deleteView: (id: string) => void
+  extraModels: SceneModel[]
+  addExtraModel: (ref: string, name: string) => void
+  removeExtraModel: (id: string) => void
   setModelUrl: (url: string | null) => void
   setSlots: (slots: MaterialSlot[]) => void
   setComponent: (i: number) => void
@@ -246,6 +257,28 @@ export const useConfigStore = create<ConfigState>()(
         variants: [],
         slotTextures: {},
         savedViews: [],
+        extraModels: [],
+
+        addExtraModel: (ref, name) => {
+          set((s) => {
+            if (s.extraModels.some((m) => m.ref === ref)) return s
+            if (s.extraModels.length >= 4) return s // scene cap: 1 primary + 4
+            const base = name.trim() || 'MODEL'
+            let candidate = base
+            let n = 2
+            while (s.extraModels.some((m) => m.name === candidate)) {
+              candidate = `${base} ${n++}`
+            }
+            return {
+              extraModels: [
+                ...s.extraModels,
+                { id: crypto.randomUUID(), name: candidate, ref },
+              ],
+            }
+          })
+        },
+        removeExtraModel: (id) =>
+          set((s) => ({ extraModels: s.extraModels.filter((m) => m.id !== id) })),
 
         saveView: (name, position, target) => {
           const v: SavedView = {
@@ -406,6 +439,7 @@ export const useConfigStore = create<ConfigState>()(
         variants: s.variants,
         slotTextures: s.slotTextures,
         savedViews: s.savedViews,
+        extraModels: s.extraModels,
       }),
     },
   ),
@@ -439,6 +473,7 @@ export function exportConfig() {
     variants: s.variants,
     slotTextures: s.slotTextures,
     savedViews: s.savedViews,
+    extraModels: s.extraModels,
     modelUrl: s.modelUrl?.startsWith('blob:') ? null : s.modelUrl,
     exportedAt: new Date().toISOString(),
     schemaVersion: 1,
