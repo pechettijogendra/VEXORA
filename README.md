@@ -48,7 +48,7 @@ VEXORA differentiates on six axes:
 - **Transform studio** — per-node position / rotation / scale with clamped
   numeric inputs
 - **Keyframe animation** — capture per-node transform keys on a timeline,
-  scrub and play interpolated motion, record the take to video
+  scrub and play interpolated motion; keys persist per project
 - **Multi-model scenes** — compose products from up to 5 GLBs in one scene
   with merged hierarchy and per-model material slots
 - **Asset library** — private GLB storage, search, reuse across projects
@@ -63,7 +63,8 @@ VEXORA differentiates on six axes:
   maps; upload your own or pull CC0 sets from the built-in ambientCG library
 - **Lighting studio** — 6 presets + independently tunable key / fill / rim
   lights (power, color, position) plus **custom point & spot lights** the
-  user places with power, color, position, cone angle and penumbra
+  user places with power, color, position, aim target, cone angle and
+  penumbra
 - **Environment studio** — 4 backdrops, fog, shadows, quality tiers,
   procedural IBL (RoomEnvironment) and real 1K HDRIs from Poly Haven
 - **Color history, material presets and product variants** — reusable looks
@@ -75,14 +76,21 @@ VEXORA differentiates on six axes:
 
 - **7 camera presets** + user-saved views with smooth GSAP transitions +
   **FRAME** auto-fit of the scene bounding box
-- **PNG export** — 1× / 2× / 4× offscreen hi-res renders
+- **PNG export** — HD / 2K / 4K / 8K presets; outputs above ~6 MP render
+  **tiled** (camera view offsets + 2K tiles) so integrated GPUs never
+  allocate one huge framebuffer, with live tile progress
+- **Background render queue** — enqueue views at any resolution and keep
+  editing; jobs render sequentially, auto-download, and show per-job
+  status. All renders serialize through a lock so jobs never fight over
+  the WebGL state
 - **Video export** — turntable / animation recorder → MP4 (avc1) with
   WebM fallback, up to 30 s
 - **JSON config export/import** (Zod-validated)
 - **Batch render** — all presets + saved views → single ZIP of PNGs
 - **Command palette** — `Ctrl+K` fuzzy search over ~30 editor actions
 - **Resizable, collapsible side panels** — dimensions persist per device
-- **Fullscreen viewport** + live FPS indicator
+- **Fullscreen viewport** + live perf badge (FPS, scene triangles, mesh
+  count via scene traversal)
 - **Full undo/redo** — 50-step history covering every editor control
 - **Autosave** with dirty/saving/saved/error states and optimistic
   concurrency conflict detection
