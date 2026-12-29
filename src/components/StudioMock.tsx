@@ -26,6 +26,7 @@ import {
   type NodeTransform,
   type Quality,
   type SurfaceProps,
+  type TextureKind,
 } from '../store/configStore'
 import { useAuth } from '../hooks/useAuth'
 import {
@@ -37,7 +38,13 @@ import { parseConfig } from '../lib/configSchema'
 import { validateModelFile } from '../lib/modelValidation'
 import { ErrorBoundary, webgl2Available } from './ErrorBoundary'
 import { Modal } from './Modal'
-import { listModels, modelSignedUrl, type AssetItem } from '../lib/assets'
+import {
+  listModels,
+  modelSignedUrl,
+  textureSignedUrl,
+  uploadTexture,
+  type AssetItem,
+} from '../lib/assets'
 
 const FALLBACK_COMPONENTS = ['MF_UPPER', 'MF_SOLE', 'MF_LACES', 'MF_TONGUE', 'MF_LOGO']
 const SWATCHES = ['#111311', '#F5F5F0', '#A5D66F', '#898D88', '#B4552D']
@@ -274,6 +281,7 @@ export function StudioMock({
   const nodeTransforms = useConfigStore((s) => s.nodeTransforms)
   const materialPresets = useConfigStore((s) => s.materialPresets)
   const variants = useConfigStore((s) => s.variants)
+  const slotTextures = useConfigStore((s) => s.slotTextures)
   const {
     setComponent,
     setColor,
@@ -295,6 +303,7 @@ export function StudioMock({
     saveVariant,
     deleteVariant,
     applyLook,
+    setSlotTexture,
     reset,
     undo,
     redo,
@@ -330,6 +339,11 @@ export function StudioMock({
   })
   const [presetName, setPresetName] = useState('')
   const [variantName, setVariantName] = useState('')
+  const [texKind, setTexKind] = useState<TextureKind>('map')
+  const texInputRef = useRef<HTMLInputElement>(null)
+  // Signed texture URLs cached ~50 min (they live 1h); blob:/http pass through
+  const texCache = useRef(new Map<string, { url: string; at: number }>())
+  const [texTick, setTexTick] = useState(0)
   const { user, signInWithGoogle } = useAuth()
 
   const onModelReady = useCallback(
@@ -470,6 +484,106 @@ export function StudioMock({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [color, surface, component, slots])
+
+  /* ---------- Texture Studio ----------
+   * `tex:<path>` refs resolve to 1h signed URLs (cached ~50 min); blob:/http
+   * refs pass through. Originals are stashed in userData so removing a
+   * texture restores the GLB's own maps. Runs per material slot. */
+  useEffect(() => {
+    if (!modelUrl || slots.length === 0) return
+    let cancelled = false
+    const loader = new THREE.TextureLoader()
+    const TEX_KINDS: TextureKind[] = ['map', 'roughnessMap', 'metalnessMap', 'normalMap']
+
+    const resolve = async (ref: string): Promise<string | null> => {
+      if (ref.startsWith('tex:')) {
+        const path = ref.slice(4)
+        const hit = texCache.current.get(path)
+        if (hit && Date.now() - hit.at < 50 * 60 * 1000) return hit.url
+        try {
+          const url = await textureSignedUrl(path)
+          texCache.current.set(path, { url, at: Date.now() })
+          return url
+        } catch {
+          return null
+        }
+      }
+      return ref
+    }
+
+    void (async () => {
+      for (const slot of slots) {
+        const assign = slotTextures[slot.id]
+        const mats = registryRef.current.get(slot.id) ?? []
+        for (const mat of mats) {
+          const m = mat as unknown as MeshStandardMaterial & {
+            userData: { origMaps?: Record<string, THREE.Texture | null> }
+          }
+          if (!m.userData.origMaps) {
+            m.userData.origMaps = {
+              map: m.map ?? null,
+              roughnessMap: m.roughnessMap ?? null,
+              metalnessMap: m.metalnessMap ?? null,
+              normalMap: m.normalMap ?? null,
+            }
+          }
+          for (const kind of TEX_KINDS) {
+            const ref = assign?.[kind]
+            const orig = m.userData.origMaps[kind] ?? null
+            if (!ref) {
+              // No override — restore whatever the GLB shipped with
+              ;(m as unknown as Record<string, unknown>)[kind] = orig
+              continue
+            }
+            const url = await resolve(ref)
+            if (!url || cancelled) continue
+            try {
+              const tex = await loader.loadAsync(url)
+              if (cancelled) {
+                tex.dispose()
+                continue
+              }
+              tex.colorSpace =
+                kind === 'map' ? THREE.SRGBColorSpace : THREE.NoColorSpace
+              if (kind === 'normalMap') m.normalScale?.set(1, 1)
+              ;(m as unknown as Record<string, unknown>)[kind] = tex
+            } catch {
+              /* unreadable texture — keep previous map */
+            }
+          }
+          m.needsUpdate = true
+        }
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slotTextures, slots, modelUrl, texTick])
+
+  // Signed texture URLs expire — re-resolve every 50 min on long sessions
+  useEffect(() => {
+    const t = window.setInterval(() => setTexTick((n) => n + 1), 50 * 60 * 1000)
+    return () => window.clearInterval(t)
+  }, [])
+
+  const uploadSlotTexture = async (file: File) => {
+    const slot = slots[component]
+    if (!slot) return
+    if (!user) {
+      signInWithGoogle()
+      return
+    }
+    try {
+      const t = await uploadTexture(user.id, file)
+      setSlotTexture(slot.id, texKind, `tex:${t.path}`)
+      setCloudMsg('TEXTURE UPLOADED')
+    } catch (e) {
+      setCloudMsg(
+        e instanceof Error ? e.message.toUpperCase().slice(0, 40) : 'UPLOAD FAILED',
+      )
+    }
+  }
 
   // Undo/redo for hierarchy: re-apply stored transforms + visibility.
   useEffect(() => {
@@ -1061,6 +1175,74 @@ export function StudioMock({
                   />
                 </label>
               </div>
+
+              {modelUrl && slots.length > 0 && (
+                <>
+                  <p className="panel-label mono">
+                    TEXTURES / {activeLabel}
+                  </p>
+                  <div className="tex-rows">
+                    {(['map', 'roughnessMap', 'metalnessMap', 'normalMap'] as TextureKind[]).map(
+                      (kind) => {
+                        const slotId = slots[component]?.id
+                        const ref = slotId ? slotTextures[slotId]?.[kind] : undefined
+                        const texName = ref
+                          ? decodeURIComponent(ref.split('/').pop() ?? ref)
+                              .replace(/^\d+-/, '')
+                          : null
+                        return (
+                          <div key={kind} className="tex-row">
+                            <span className="mono tex-kind">
+                              {kind === 'map'
+                                ? 'COLOR'
+                                : kind === 'roughnessMap'
+                                  ? 'ROUGH'
+                                  : kind === 'metalnessMap'
+                                    ? 'METAL'
+                                    : 'NORMAL'}
+                            </span>
+                            <span className="mono tex-name" title={texName ?? undefined}>
+                              {texName ?? '—'}
+                            </span>
+                            <button
+                              className="cam-btn mono tex-up"
+                              onClick={() => {
+                                setTexKind(kind)
+                                texInputRef.current?.click()
+                              }}
+                            >
+                              UP
+                            </button>
+                            {ref && (
+                              <button
+                                className="preset-del mono"
+                                aria-label={`Remove ${kind} texture`}
+                                onClick={() => {
+                                  if (slotId) setSlotTexture(slotId, kind, null)
+                                }}
+                              >
+                                ×
+                              </button>
+                            )}
+                          </div>
+                        )
+                      },
+                    )}
+                  </div>
+                  <input
+                    ref={texInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    hidden
+                    onChange={(e) => {
+                      const f = e.target.files?.[0]
+                      if (f) void uploadSlotTexture(f)
+                      e.target.value = ''
+                    }}
+                  />
+                  <p className="mono preset-empty">PNG / JPG / WEBP · MAX 8MB · REQUIRES SIGN-IN</p>
+                </>
+              )}
 
               {selectedNode && selT && (
                 <>

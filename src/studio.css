@@ -2264,3 +2264,46 @@
   opacity: 0.4;
   cursor: default;
 }
+
+/* ============ TEXTURE STUDIO ============ */
+
+.tex-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.tex-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.tex-kind {
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  color: var(--stone);
+  width: 38px;
+  flex-shrink: 0;
+}
+
+.tex-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tex-up {
+  padding: 4px 8px;
+  font-size: 8px;
+  flex-shrink: 0;
+}

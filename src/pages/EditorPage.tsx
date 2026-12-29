@@ -139,6 +139,10 @@ export function EditorPage() {
           variants: Array.isArray(cfg.variants)
             ? (cfg.variants as never)
             : useConfigStore.getState().variants,
+          slotTextures:
+            cfg.slotTextures && typeof cfg.slotTextures === 'object'
+              ? (cfg.slotTextures as never)
+              : useConfigStore.getState().slotTextures,
         })
         setState('ready')
       } catch {
@@ -176,6 +180,7 @@ export function EditorPage() {
             hiddenNodes: s.hiddenNodes,
             materialPresets: s.materialPresets,
             variants: s.variants,
+            slotTextures: s.slotTextures,
           },
           // Persist the portable asset reference while the resolved signed
           // URL is still the active model; a replaced model stores its URL.

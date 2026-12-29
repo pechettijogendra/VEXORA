@@ -66,6 +66,7 @@ export interface HistoryState {
   lightTune: LightTune
   nodeTransforms: Record<string, NodeTransform>
   hiddenNodes: string[]
+  slotTextures: Record<string, SlotTextures>
 }
 
 export interface MaterialSlot {
@@ -88,6 +89,12 @@ export interface LookPreset {
   name: string
   look: LookSnapshot
 }
+
+/** Texture map kinds that can be assigned per material slot. */
+export type TextureKind = 'map' | 'roughnessMap' | 'metalnessMap' | 'normalMap'
+
+/** Portable texture refs per slot: `tex:<storage-path>` or blob:/http URL. */
+export type SlotTextures = Partial<Record<TextureKind, string>>
 
 interface ConfigState extends ConfigSnapshot {
   past: HistoryState[]
@@ -120,6 +127,8 @@ interface ConfigState extends ConfigSnapshot {
   deleteVariant: (id: string) => void
   /** Apply a stored look as ONE undoable step. */
   applyLook: (look: LookSnapshot) => void
+  slotTextures: Record<string, SlotTextures>
+  setSlotTexture: (slotId: string, kind: TextureKind, ref: string | null) => void
   setModelUrl: (url: string | null) => void
   setSlots: (slots: MaterialSlot[]) => void
   setComponent: (i: number) => void
@@ -162,6 +171,9 @@ const snapshot = (s: ConfigState): HistoryState => ({
     ]),
   ),
   hiddenNodes: [...s.hiddenNodes],
+  slotTextures: Object.fromEntries(
+    Object.entries(s.slotTextures).map(([k, v]) => [k, { ...v }]),
+  ),
 })
 
 /** Fields a history step may patch. */
@@ -221,6 +233,18 @@ export const useConfigStore = create<ConfigState>()(
         hiddenNodes: [],
         materialPresets: [],
         variants: [],
+        slotTextures: {},
+
+        setSlotTexture: (slotId, kind, ref) => {
+          const next: Record<string, SlotTextures> = {
+            ...get().slotTextures,
+            [slotId]: { ...get().slotTextures[slotId] },
+          }
+          if (ref) next[slotId][kind] = ref
+          else delete next[slotId][kind]
+          if (Object.keys(next[slotId]).length === 0) delete next[slotId]
+          commit({ slotTextures: next })
+        },
 
         saveMaterialPreset: (name) => {
           const s = get()
@@ -356,6 +380,7 @@ export const useConfigStore = create<ConfigState>()(
         hiddenNodes: s.hiddenNodes,
         materialPresets: s.materialPresets,
         variants: s.variants,
+        slotTextures: s.slotTextures,
       }),
     },
   ),
@@ -387,6 +412,7 @@ export function exportConfig() {
     hiddenNodes: s.hiddenNodes,
     materialPresets: s.materialPresets,
     variants: s.variants,
+    slotTextures: s.slotTextures,
     modelUrl: s.modelUrl?.startsWith('blob:') ? null : s.modelUrl,
     exportedAt: new Date().toISOString(),
     schemaVersion: 1,
