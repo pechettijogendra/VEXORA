@@ -1339,6 +1339,10 @@
     display: none;
   }
 
+  .topbar-right {
+    margin-left: auto;
+  }
+
   .studio-content {
     padding: 28px 20px 48px;
   }
