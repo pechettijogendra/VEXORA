@@ -166,6 +166,35 @@ export async function updateProject(
   return data as Project
 }
 
+/** Thrown when an autosave loses a race — the row changed since we read it. */
+export class ProjectConflictError extends Error {
+  constructor() {
+    super('project was modified elsewhere')
+    this.name = 'ProjectConflictError'
+  }
+}
+
+/**
+ * Optimistic-concurrency update: only writes if `updated_at` still matches
+ * what the client last saw. Prevents silent last-writer-wins clobbering
+ * when the same project is open in two tabs/devices.
+ */
+export async function updateProjectIfVersion(
+  id: string,
+  patch: Partial<ProjectInput> & { thumbnail_url?: string | null },
+  seenUpdatedAt: string,
+): Promise<Project> {
+  const { data, error } = await client()
+    .from('projects')
+    .update(patch)
+    .eq('id', id)
+    .eq('updated_at', seenUpdatedAt)
+    .select()
+  if (error) throw error
+  if (!data || data.length === 0) throw new ProjectConflictError()
+  return data[0] as Project
+}
+
 export async function deleteProject(id: string): Promise<void> {
   const { error } = await client().from('projects').delete().eq('id', id)
   if (error) throw error

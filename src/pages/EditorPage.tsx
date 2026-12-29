@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
-import { getProject, updateProject, type Project } from '../lib/db'
+import {
+  getProject,
+  updateProject,
+  updateProjectIfVersion,
+  ProjectConflictError,
+  type Project,
+} from '../lib/db'
 import { uploadThumbnail, ASSETS_BUCKET, getSignedUrl } from '../lib/supabase'
 import { useConfigStore } from '../store/configStore'
 import { StudioMock } from '../components/StudioMock'
@@ -13,19 +19,46 @@ export function EditorPage() {
   const { user } = useAuth()
   const [project, setProject] = useState<Project | null>(null)
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading')
-  const [saveState, setSaveState] = useState<'idle' | 'dirty' | 'saving' | 'saved' | 'error'>('idle')
+  const [saveState, setSaveState] = useState<'idle' | 'dirty' | 'saving' | 'saved' | 'error' | 'conflict'>('idle')
   const [lastSaved, setLastSaved] = useState<Date | null>(null)
   const [name, setName] = useState('')
   const [shareOpen, setShareOpen] = useState(false)
   const hydrated = useRef(false)
   // Tracks an `asset:` model reference: { signed: resolved URL, stored: `asset:path` }
   const assetRef = useRef<{ signed: string; stored: string } | null>(null)
+  // Last known projects.updated_at — optimistic-concurrency token for saves
+  const versionRef = useRef('')
+  // Once a conflict is detected, autosave pauses until the user reloads
+  const conflicted = useRef(false)
 
   /** Called by the editor when a library asset is picked. */
   const handleLoadAsset = useCallback((signedUrl: string, assetPath: string) => {
     assetRef.current = { signed: signedUrl, stored: `asset:${assetPath}` }
     useConfigStore.getState().setModelUrl(signedUrl)
   }, [])
+
+  // Signed URLs expire after 1h — re-mint every 50 min so long editing
+  // sessions don't lose the model mid-work.
+  useEffect(() => {
+    if (state !== 'ready' || !assetRef.current) return
+    const timer = window.setInterval(() => {
+      const ref = assetRef.current
+      if (!ref) return
+      void getSignedUrl(ASSETS_BUCKET, ref.stored.slice(6), 3600)
+        .then((signed) => {
+          if (!signed) return
+          const stillActive = useConfigStore.getState().modelUrl === ref.signed
+          ref.signed = signed
+          // Only swap the URL if the asset model is still active —
+          // a user-replaced model must not be clobbered.
+          if (stillActive) {
+            useConfigStore.getState().setModelUrl(signed)
+          }
+        })
+        .catch(() => {})
+    }, 50 * 60 * 1000)
+    return () => window.clearInterval(timer)
+  }, [state])
 
   // Load project and hydrate the configurator store once
   useEffect(() => {
@@ -40,6 +73,7 @@ export function EditorPage() {
         }
         setProject(p)
         setName(p.name)
+        versionRef.current = p.updated_at
         const cfg = (p.configuration ?? {}) as Record<string, unknown>
         const store = useConfigStore.getState()
         store.loadConfig({
@@ -108,37 +142,52 @@ export function EditorPage() {
   // Autosave: debounce store changes → projects.configuration / model_url.
   // States: dirty (unsaved changes) → saving → saved | error (with retry).
   const saveNow = useCallback(async () => {
-    if (!project) return
+    if (!project || conflicted.current) {
+      if (conflicted.current) setSaveState('conflict')
+      return
+    }
     setSaveState('saving')
     const s = useConfigStore.getState()
     try {
-      await updateProject(project.id, {
-        configuration: {
-          component: s.component,
-          color: s.color,
-          finish: s.finish,
-          view: s.view,
-          surface: s.surface,
-          quality: s.quality,
-          lighting: s.lighting,
-          envPreset: s.envPreset,
-          autoRotate: s.autoRotate,
-          showShadows: s.showShadows,
-          lightTune: s.lightTune,
-          nodeTransforms: s.nodeTransforms,
-          hiddenNodes: s.hiddenNodes,
+      const p = await updateProjectIfVersion(
+        project.id,
+        {
+          configuration: {
+            component: s.component,
+            color: s.color,
+            finish: s.finish,
+            view: s.view,
+            surface: s.surface,
+            quality: s.quality,
+            lighting: s.lighting,
+            envPreset: s.envPreset,
+            autoRotate: s.autoRotate,
+            showShadows: s.showShadows,
+            lightTune: s.lightTune,
+            nodeTransforms: s.nodeTransforms,
+            hiddenNodes: s.hiddenNodes,
+          },
+          // Persist the portable asset reference while the resolved signed
+          // URL is still the active model; a replaced model stores its URL.
+          model_url:
+            assetRef.current && s.modelUrl === assetRef.current.signed
+              ? assetRef.current.stored
+              : s.modelUrl,
         },
-        // Persist the portable asset reference while the resolved signed
-        // URL is still the active model; a replaced model stores its URL.
-        model_url:
-          assetRef.current && s.modelUrl === assetRef.current.signed
-            ? assetRef.current.stored
-            : s.modelUrl,
-      })
+        versionRef.current,
+      )
+      versionRef.current = p.updated_at
+      conflicted.current = false
+      setProject(p)
       setSaveState('saved')
       setLastSaved(new Date())
-    } catch {
-      setSaveState('error')
+    } catch (e) {
+      if (e instanceof ProjectConflictError) {
+        conflicted.current = true
+        setSaveState('conflict')
+      } else {
+        setSaveState('error')
+      }
     }
   }, [project])
 
@@ -167,6 +216,7 @@ export function EditorPage() {
         try {
           const path = await uploadThumbnail(user.id, project.id, blob)
           const p = await updateProject(project.id, { thumbnail_url: path })
+          versionRef.current = p.updated_at
           setProject(p)
         } catch {
           /* thumbnail is best-effort */
@@ -180,9 +230,10 @@ export function EditorPage() {
   const commitName = () => {
     const trimmed = name.trim()
     if (!project || !trimmed || trimmed === project.name) return
-    void updateProject(project.id, { name: trimmed }).then((p) =>
-      setProject(p),
-    )
+    void updateProject(project.id, { name: trimmed }).then((p) => {
+      versionRef.current = p.updated_at
+      setProject(p)
+    })
   }
 
   if (state === 'loading') {
@@ -228,8 +279,19 @@ export function EditorPage() {
                 ? 'UNSAVED CHANGES'
                 : saveState === 'error'
                   ? 'SAVE FAILED'
-                  : 'READY'}
+                  : saveState === 'conflict'
+                    ? 'CONFLICT'
+                    : 'READY'}
         </span>
+        {saveState === 'conflict' && (
+          <button
+            className="mini-btn"
+            title="This project changed in another session — reload to get the latest version"
+            onClick={() => window.location.reload()}
+          >
+            RELOAD
+          </button>
+        )}
         {saveState === 'error' && (
           <button className="mini-btn" onClick={() => void saveNow()}>
             RETRY
