@@ -4,20 +4,38 @@ import { Reveal } from './Reveal'
 const features = [
   {
     index: '01',
-    title: 'GLB-Native Engine',
-    body: 'Drop in GLB/GLTF models and VEXORA handles materials, cameras and lighting automatically.',
-    tag: 'ASSET PIPELINE',
+    title: 'Open-Source Engine',
+    body: 'MIT-licensed Three.js, React and TypeScript codebase. Fork it, extend it, ship your own product configurator.',
+    tag: 'OPEN SOURCE',
   },
   {
     index: '02',
-    title: 'Material Slots',
-    body: 'Semantic component naming maps every mesh to a customizable PBR material — colors, roughness, metalness.',
-    tag: 'PBR / WEBGL',
+    title: 'GLB-First, Secure by Design',
+    body: 'Deep model validation, private storage, row-level security and signed URLs — untrusted assets never reach the scene unvetted.',
+    tag: 'SECURITY',
   },
   {
     index: '03',
-    title: 'Config Export',
-    body: 'Every customization serializes to JSON and renders to PNG. Shareable, embeddable, versionable.',
+    title: 'Material, Lighting & Environment Studio',
+    body: 'Per-slot PBR controls, texture maps, six lighting rigs, procedural IBL and real 1K HDRIs from Poly Haven.',
+    tag: 'PBR / IBL',
+  },
+  {
+    index: '04',
+    title: 'Reusable Configurator Engine',
+    body: 'Variants, material presets, saved camera views and portable JSON configs — product logic that survives reloads and devices.',
+    tag: 'CONFIGURATOR',
+  },
+  {
+    index: '05',
+    title: 'Multi-Model Scenes',
+    body: 'Compose products from multiple GLBs in one scene — merged hierarchy, per-model materials, side-by-side staging.',
+    tag: 'SCENE GRAPH',
+  },
+  {
+    index: '06',
+    title: 'Share & Export',
+    body: 'Public read-only links, collaborator roles, batch PNG renders, turntable video and JSON configurations.',
     tag: 'EXPORT / SHARE',
   },
 ]
@@ -35,7 +53,7 @@ export function Features() {
       </Reveal>
       <div className="features-grid">
         {features.map((f, i) => (
-          <Reveal key={f.index} delay={i * 120} className={i === 0 ? 'span-2' : ''}>
+          <Reveal key={f.index} delay={i * 90}>
             <SpotlightCard className="feature-card">
               <span className="feature-index mono">{f.index}</span>
               <h3>{f.title}</h3>

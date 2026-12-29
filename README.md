@@ -1,58 +1,85 @@
 # VEXORA Studio
 
-**Open-source 3D product configurator** built with **Three.js**, **React** and **TypeScript**.
+**An open-source 3D product creation and customization studio for designers
+and developers.**
 
-Customize. Visualize. Export.
+Customize. Visualize. Configure. Share.
 
-VEXORA Studio lets developers, designers and businesses load GLB/GLTF product
-models and give customers a premium, no-code customization experience —
-materials, colors, components, camera presets and exportable configurations.
+VEXORA is a Three.js-native editor for building product configurator
+experiences — GLB-first model workflows, deep material/lighting/environment
+controls, reusable configuration logic, and embeddable share links. MIT
+licensed, TypeScript-first, built to be forked and extended.
 
-![Status](https://img.shields.io/badge/status-v0.5.0%20alpha-orange)
+![Status](https://img.shields.io/badge/status-v1.0.0-orange)
 ![License](https://img.shields.io/badge/license-MIT-green)
+
+---
+
+## Positioning
+
+VEXORA differentiates on six axes:
+
+1. **Open-source and developer-friendly** — MIT-licensed React + Three.js
+   codebase with clean separation between UI state (Zustand) and the WebGL
+   scene.
+2. **Three.js-based extensible editor** — every studio (materials, lighting,
+   textures, camera, export) is a composable module inside one viewport.
+3. **GLB-first secure model workflow** — deep binary validation before
+   render, private storage buckets, Postgres RLS, signed URLs, rate limits.
+4. **Advanced material, lighting and environment controls** — per-slot PBR
+   sliders, texture maps, lighting rigs, procedural IBL and real HDRIs.
+5. **Reusable product configurator engine** — variants, material presets,
+   saved views and portable JSON configs that persist per project.
+6. **Embeddable product experiences** — public read-only `/share/:id` links
+   render any project as a live 3D experience without an account.
 
 ---
 
 ## Features
 
-### 3D Viewer
+### Editor
 
-- React Three Fiber + Drei powered WebGL viewport
-- Orbit controls (rotate / zoom), auto-rotate, cinematic camera presets
-  (FRONT / SIDE / TOP / ¾ VIEW) with GSAP camera tweens
-- Real-time PBR rendering with contact shadows and cinematic fog
-- Auto-framing: any loaded model is scaled and ground-rested automatically
+- **GLB/GLTF import** — drag-and-drop or file picker, 50 MB cap, deep
+  structural validation (magic bytes, chunk walk, external-URI rejection)
+- **Scene hierarchy** — real GLB node tree with expand/collapse, per-node
+  hide/show and click-to-focus camera
+- **Transform studio** — per-node position / rotation / scale with clamped
+  numeric inputs
+- **Multi-model scenes** — compose products from up to 5 GLBs in one scene
+  with merged hierarchy and per-model material slots
+- **Asset library** — private GLB storage, search, reuse across projects
 
-### Product Customization
+### Material, Lighting & Environment
 
-- **GLB/GLTF import** — drag-and-drop onto the viewport or use the file picker
-- **Automatic material-slot detection** — traverses the model and turns every
-  unique material into a selectable component (works with PBR, unlit and
-  physical materials)
-- **Color customization** — five-swatch palette plus custom colors, applied
-  per-component with smooth GSAP transitions
-- **Material finishes** — MATTE / SATIN / GLOSS presets that tween
-  `roughness` and `metalness` live on the model
-- **Component selection** — click any detected material slot to edit it
-  independently
+- **Material studio** — per-slot color (HEX/RGB/history/apply-all), five
+  finish presets, roughness / metalness / opacity / emissive sliders
+- **Texture studio** — per-slot COLOR / ROUGHNESS / METALNESS / NORMAL / AO
+  maps; upload your own or pull CC0 sets from the built-in ambientCG library
+- **Lighting studio** — 6 presets + key/ambient/color/position fine-tuning
+- **Environment studio** — 4 backdrops, fog, shadows, quality tiers,
+  procedural IBL (RoomEnvironment) and real 1K HDRIs from Poly Haven
+- **Color history, material presets and product variants** — reusable looks
+  saved per project
 
-### Configuration System
+### Camera, Export & Automation
 
-- **JSON export/import** — every customization serializes to a portable
-  `vexora-config.json` and loads back with one click
-- **Undo / redo** — 50-step history stack, plus `Ctrl+Z` /
-  `Ctrl+Shift+Z` / `Ctrl+Y` keyboard shortcuts
-- **Reset** — one-click restore to defaults
-- **Persistent state** — configuration survives page reloads via
-  `localStorage` (Zustand persist middleware)
+- **7 camera presets** + user-saved views with smooth GSAP transitions
+- **PNG export**, **JSON config export/import** (Zod-validated)
+- **Batch render** — all presets + saved views → single ZIP of PNGs
+- **Turntable video** — 6 s WebM export via canvas capture
+- **Full undo/redo** — 50-step history covering every editor control
+- **Autosave** with dirty/saving/saved/error states and optimistic
+  concurrency conflict detection
 
-### Experience & Motion
+### Platform
 
-- **Lenis** smooth scrolling synced with the GSAP ticker
-- **GSAP + ScrollTrigger** — cinematic load reveals, scroll-scrubbed 3D
-  rotation, parallax viewport, panel slide-ins
-- **anime.js** split-text headline animation
-- Scroll-triggered section reveals throughout
+- **Auth** — Google sign-in, onboarding, profiles, avatars
+- **Workspace** — projects dashboard with search, sort, duplicate, real
+  thumbnails
+- **Sharing** — public `/share/:id` links + editor/viewer collaborators
+- **Security** — RLS on every table, private storage prefixes, DB-enforced
+  rate limits, signed-URL refresh for long sessions
+- **Free CC0 libraries** — ambientCG textures + Poly Haven HDRIs, no API keys
 
 ---
 
@@ -64,8 +91,11 @@ materials, colors, components, camera presets and exportable configurations.
 | Build | Vite 8 |
 | 3D engine | Three.js, React Three Fiber, Drei |
 | State | Zustand (with persist middleware) |
+| Backend | Supabase (Auth, Postgres + RLS, Storage) |
 | Animation | GSAP + ScrollTrigger, anime.js, Lenis |
 | Styling | CSS custom properties, no UI framework |
+| Validation | Zod 4 |
+| Tests | Vitest (`npm test`) |
 | Lint / types | oxlint, TypeScript strict |
 
 ### Languages
@@ -74,6 +104,7 @@ materials, colors, components, camera presets and exportable configurations.
 - **TSX** — React components
 - **CSS** — design tokens and layout
 - **GLB/GLTF** — 3D asset format
+- **SQL** — migrations in `supabase/migrations/`
 - **JSON** — portable configuration format
 
 ---
@@ -96,9 +127,6 @@ generous whitespace, matte surfaces, precise 1px borders, structured grids.
 - Body: **Inter**
 - Technical labels / data: **JetBrains Mono**
 
-**Logo direction:** geometric V-shaped monogram (also reads as intersecting
-3D surfaces) + `VEXORA` wordmark. SVG favicon included in `public/`.
-
 ---
 
 ## Project Structure
@@ -109,29 +137,25 @@ public/
   favicon.svg        VEXORA V-mark
 
 src/
-  components/
-    Hero.tsx         Landing hero — headline animation + 3D viewport
-    Nav.tsx          Carbon top navigation
-    Marquee.tsx      Technical ticker strip
-    Features.tsx     Engine feature cards (spotlight hover)
-    StudioMock.tsx   Interactive configurator workspace
-    ModelLoader.tsx  GLB loader + material-slot detection + auto-framing
-    Scene.tsx        Default placeholder product scene
-    Reveal.tsx       GSAP scroll-reveal wrapper
-    SpotlightCard.tsx Cursor-tracking highlight card
-    Footer.tsx       Editorial footer
-  hooks/
-    useLenis.ts      Lenis smooth scroll + GSAP ticker sync
-    useParallax.ts   Scroll-driven parallax transforms
-  lib/
-    gsap.ts          GSAP + ScrollTrigger registration
+  components/        Landing sections + StudioMock editor + ModelLoader
+  pages/             Auth, editor, share, studio dashboard, legal
+  hooks/             useAuth, useLenis, useParallax, useThumbnails
+  lib/               supabase, db, assets, freeAssets, configSchema,
+                     modelValidation, gsap
   store/
-    configStore.ts   Zustand store: config, history, model, slots
+    configStore.ts   Editor state: look, surface, lighting, transforms,
+                     textures, variants, presets, views, undo history
+
+supabase/
+  migrations/        0001–0006 schema, RLS, rate limits, sharing
+  functions/         scan-upload Edge Function (optional AV-style gate)
+  tests/             rls_verification.sql
 ```
 
-**Architecture note:** UI state lives in Zustand, completely separate from the
-Three.js scene. Material edits tween live THREE.js objects via refs — the
-store never touches WebGL directly.
+**Architecture note:** UI state lives in Zustand, completely separate from
+the Three.js scene. Material edits tween live THREE.js objects via refs —
+the store never touches WebGL directly. Config is persisted per project in
+Postgres and mirrored to `localStorage` for offline resilience.
 
 ---
 
@@ -142,9 +166,8 @@ store never touches WebGL directly.
 - **Node.js** ≥ 20 (developed on Node 26)
 - **npm** ≥ 10
 - A modern browser with **WebGL2** support
-- ~500 MB free disk space for `node_modules`
-
-No backend, database, or API keys required — fully client-side.
+- A [Supabase](https://supabase.com) project for auth/workspace features
+  (the editor works without one in demo mode)
 
 ### Setup
 
@@ -152,10 +175,14 @@ No backend, database, or API keys required — fully client-side.
 git clone https://github.com/pechettijogendra/VEXORA.git
 cd VEXORA
 npm install
+cp .env.example .env   # fill in your Supabase URL + anon key
 npm run dev
 ```
 
 Open **http://localhost:5173**.
+
+Apply the SQL migrations in `supabase/migrations/` (0001 → 0006) in the
+Supabase SQL editor, in order.
 
 ### Scripts
 
@@ -165,92 +192,29 @@ Open **http://localhost:5173**.
 | `npm run build` | TypeScript check + production build → `dist/` |
 | `npm run preview` | Preview the production build locally |
 | `npm run lint` | Lint with oxlint |
+| `npm test` | Vitest suite (schema, model validation, rate limits) |
 
 ---
 
-## Usage Examples
+## Usage
 
-### Customize the demo product
-
-1. Open the app and scroll to **THE STUDIO**.
-2. The BoomBox model loads automatically — detected materials appear under
-   **COMPONENTS**.
-3. Select a component → pick a swatch → the material tweens live.
-4. Switch **FINISH** presets to change roughness/metalness.
-5. Use camera presets, then **EXPORT JSON** to save the configuration.
-
-### Load your own model
-
-- **Drag & drop** any `.glb`/`.gltf` file onto the 3D viewport, or
-- Click **LOAD GLB** in the bottom toolbar.
-
-The model is auto-framed, its materials are auto-detected as components, and
-every edit applies to the selected slot.
+1. **Sign in** (Google) → onboarding → Studio dashboard.
+2. **New project** → the editor opens with the sample model.
+3. Import GLBs via drag-and-drop, **LOAD GLB**, **MY ASSETS**, or **+ MODEL**
+   for multi-model scenes.
+4. Edit materials, textures, lighting, environment, transforms — everything
+   autosaves and is undoable.
+5. **SHARE** for public links and collaborators; **BATCH** / **TURNTABLE** /
+   **EXPORT PNG** for deliverables.
 
 ### Keyboard shortcuts
 
 | Shortcut | Action |
 | --- | --- |
-| `Ctrl/Cmd + Z` | Undo |
-| `Ctrl/Cmd + Shift + Z` or `Ctrl/Cmd + Y` | Redo |
-
-### Configuration format
-
-```json
-{
-  "product": "runner-001",
-  "component": 0,
-  "color": "#A5D66F",
-  "finish": "SATIN",
-  "view": "¾ VIEW",
-  "exportedAt": "2026-12-29T00:00:00.000Z"
-}
-```
-
----
-
-## Component Guide
-
-| Component | Responsibility |
-| --- | --- |
-| `ModelLoader` | GLB fetch/parse, `SkeletonUtils` clone, bounding-box auto-fit, material-slot detection, registry build |
-| `Scene` | Default placeholder product (rounded box + accent base + contact shadows) |
-| `StudioMock` | Configurator UI: panels, swatches, finishes, camera bar, file I/O, dropzone |
-| `CameraRig` | GSAP tweens of camera position + orbit target per preset |
-| `Reveal` | IntersectionObserver + GSAP entrance animation for sections |
-| `SpotlightCard` | Mouse-tracked radial highlight (React Bits–style) |
-| `configStore` | Zustand state: snapshot fields, undo/redo stacks, model URL, slots, persistence |
-
-### Material slot convention
-
-For best results, name materials and meshes meaningfully in Blender
-(e.g. `MF_Upper`, `MF_Sole`). VEXORA prettifies `MF_`-prefixed names into
-component labels automatically; unnamed materials fall back to
-`Material N`.
-
----
-
-## Performance Notes
-
-- Demand-friendly rendering; models are lazy-loaded via `Suspense`
-- GLB assets are auto-scaled to a normalized bounding box
-- Textures come from the GLB itself — keep source models optimized
-  (Draco/meshopt compression, ≤2K textures recommended)
-- Config state is persisted locally; nothing leaves the browser
-
----
-
-## Roadmap
-
-| Version | Scope |
-| --- | --- |
-| `v0.1.0` | ✅ Initial 3D viewer + branded shell |
-| `v0.2.0` | ✅ Material customization (color + finish) |
-| `v0.3.0` | ✅ Product configuration (store, undo/redo, JSON I/O) |
-| `v0.5.0` | ✅ GLB model import + slot detection |
-| `v0.6.0` | Screenshot/PNG export, environment & lighting picker |
-| `v0.7.0` | Product presets, shareable config URLs |
-| `v1.0.0` | Public open-source release |
+| `Ctrl/Cmd + S` | Save project (editor) / export JSON (landing) |
+| `Ctrl/Cmd + Z` / `Ctrl/Cmd + Y` | Undo / redo |
+| `F` | Frame default camera |
+| `R` | Reset configuration |
 
 ---
 
@@ -261,7 +225,8 @@ process. Please read [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md) and
 [SECURITY.md](./SECURITY.md) before participating.
 
 Good first issues: new camera presets, material preset packs, mobile
-controls, GLB loading error states, additional sample products.
+controls, GLB loading error states, additional sample products, embeddable
+configurator widget.
 
 ---
 
@@ -270,9 +235,10 @@ controls, GLB loading error states, additional sample products.
 [MIT](./LICENSE) © 2026 VEXORA.
 
 The license covers the source code only. 3D models in `public/models/` are
-third-party sample assets (three.js examples, MIT) included for demo purposes
-— see their upstream licenses before redistribution. Fonts (Space Grotesk,
-Inter, JetBrains Mono) are used under their respective open licenses.
+third-party sample assets (three.js examples, MIT) included for demo
+purposes. ambientCG textures and Poly Haven HDRIs are CC0. Fonts (Space
+Grotesk, Inter, JetBrains Mono) are used under their respective open
+licenses.
 
 ---
 

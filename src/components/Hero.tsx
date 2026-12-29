@@ -95,15 +95,16 @@ export function Hero() {
   return (
     <section className="hero" id="top" ref={sectionRef}>
       <div className="hero-copy">
-        <p className="eyebrow mono">VEXORA STUDIO — 3D PRODUCT CONFIGURATOR</p>
+        <p className="eyebrow mono">OPEN-SOURCE · 3D PRODUCT STUDIO</p>
         <h1 className="hero-title">
           <SplitLine text={LINE_1} />
           <SplitLine text={LINE_2} className="outline" />
         </h1>
         <p className="hero-sub">
-          Import, customize, visualize, and configure 3D products in one
-          creative workspace — GLB models, PBR materials and cinematic
-          exports, no Three.js expertise required.
+          VEXORA is an open-source 3D product creation and customization
+          studio for designers and developers — a Three.js-native editor with
+          GLB-first workflows, cinematic lighting and embeddable product
+          experiences.
         </p>
         <div className="hero-actions">
           <Link className="btn btn-primary" to="/auth">
@@ -117,6 +118,7 @@ export function Hero() {
           <span>THREE.JS</span>
           <span>REACT</span>
           <span>TYPESCRIPT</span>
+          <span>MIT LICENSE</span>
         </div>
       </div>
 

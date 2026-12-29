@@ -5,15 +5,25 @@ export function FinalCta() {
   return (
     <section className="final-cta">
       <Reveal>
-        <p className="eyebrow mono">READY WHEN YOU ARE</p>
+        <p className="eyebrow mono">OPEN SOURCE · MIT LICENSED</p>
         <h2>
           Your next product
           <br />
           <span className="text-stone">starts in 3D.</span>
         </h2>
-        <Link className="btn btn-primary" to="/auth">
-          Start Creating
-        </Link>
+        <div className="hero-actions" style={{ justifyContent: 'center' }}>
+          <Link className="btn btn-primary" to="/auth">
+            Start Creating
+          </Link>
+          <a
+            className="btn btn-ghost"
+            href="https://github.com/pechettijogendra/VEXORA"
+            target="_blank"
+            rel="noreferrer"
+          >
+            View on GitHub
+          </a>
+        </div>
       </Reveal>
     </section>
   )

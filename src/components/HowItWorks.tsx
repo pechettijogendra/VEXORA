@@ -4,7 +4,7 @@ const STEPS = [
   { n: '01', title: 'Import your 3D model', desc: 'Drop a GLB/GLTF — slots, meshes and materials are detected automatically.' },
   { n: '02', title: 'Customize materials', desc: 'Per-component colors, matte/satin/gloss finishes and PBR controls.' },
   { n: '03', title: 'Adjust lighting & camera', desc: 'Studio lighting presets, environment moods and cinematic camera angles.' },
-  { n: '04', title: 'Save & export', desc: 'Autosaved projects, JSON configurations and PNG product shots.' },
+  { n: '04', title: 'Save, share & export', desc: 'Autosaved projects, variants, public links, batch renders and turntable video.' },
 ]
 
 export function HowItWorks() {
