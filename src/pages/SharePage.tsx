@@ -93,6 +93,7 @@ async function hydrateStore(p: Project) {
     })
   }
   const lt = cfg.lightTune as Record<string, unknown> | undefined
+  const hn = cfg.hiddenNodes
   useConfigStore.setState({
     quality: cfg.quality === 'LOW' || cfg.quality === 'HIGH' ? cfg.quality : 'BALANCED',
     lighting: typeof cfg.lighting === 'string' ? cfg.lighting : 'SOFT STUDIO',
@@ -107,7 +108,10 @@ async function hydrateStore(p: Project) {
         Array.isArray(lt?.keyPos) && lt.keyPos.length === 3
           ? (lt.keyPos as [number, number, number])
           : [4, 6, 4],
+      envIntensity:
+        typeof lt?.envIntensity === 'number' ? lt.envIntensity : 0.6,
     },
+    hiddenNodes: Array.isArray(hn) ? (hn as string[]) : [],
   })
   // Resolve model: bundled paths work publicly; asset:/blob: references
   // are private and fall back to the default scene for anonymous viewers.

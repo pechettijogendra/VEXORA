@@ -45,9 +45,11 @@
 
 ## Implemented hardening
 
-- **Rate limiting** — client-side token bucket (`src/lib/rateLimit.ts`)
-  on project create/delete and account deletion. UX guard only; true
-  enforcement still needs Supabase Edge Functions.
+- **Rate limiting** — two layers: client-side token bucket
+  (`src/lib/rateLimit.ts`) for UX, and database-enforced fixed-window
+  counters (`rate_limits` table + `hit_rate_limit()` + triggers on
+  project insert/delete and member insert, migration `0005`). Triggers
+  cannot be bypassed by API clients.
 - **Upload validation** — GLB container parsing (header, version, chunk
   walk, JSON chunk) and .gltf document validation in
   `src/lib/modelValidation.ts`; remote `uri` references and non-`data:`
@@ -66,10 +68,10 @@
 
 ## Known gaps / roadmap
 
-- Server-side rate limiting (Edge Functions) — client limiter is bypassable.
 - Malware scanning — structural validation only; no AV engine. Consider
   a scanning pipeline for production uploads.
-- Signed URLs expire after 1h — fine for session use; revisit for
-  long-lived sharing features.
+- Signed URLs expire after 1h — fine for session use; public share links
+  mint fresh signed URLs per page load via the `assets_shared_read`
+  storage policy (only objects referenced by `is_public` projects).
 - No project sharing/roles yet (owner/editor/viewer is a future
   `project_members` table — do not weaken ownership policies).

@@ -57,9 +57,13 @@ function validateGltfJson(doc: unknown): ModelValidation {
   if (!doc || typeof doc !== 'object') return fail('NOT A GLTF DOCUMENT')
   const asset = (doc as { asset?: { version?: unknown } }).asset
   if (typeof asset?.version !== 'string') return fail('MISSING ASSET.VERSION')
-  if (hasRemoteUri(doc)) return fail('REMOTE URIs BLOCKED')
+  if (hasRemoteUri(doc)) {
+    return fail('REMOTE LINKS BLOCKED — EXPORT THE MODEL AS GLB')
+  }
   const ext = externalResources(doc as Record<string, unknown>)
-  if (ext.length) return fail('EXTERNAL RESOURCES BLOCKED')
+  if (ext.length) {
+    return fail('SEPARATE FILES BLOCKED — EXPORT THE MODEL AS GLB')
+  }
   return ok
 }
 

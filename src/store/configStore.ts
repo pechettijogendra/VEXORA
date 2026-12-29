@@ -43,14 +43,39 @@ export interface NodeTransform {
   scale: [number, number, number]
 }
 
+export interface LightTune {
+  key: number
+  ambient: number
+  keyColor: string
+  keyPos: [number, number, number]
+  envIntensity: number
+}
+
+/** Everything undo/redo can restore — one snapshot per history step. */
+export interface HistoryState {
+  component: number
+  color: string
+  finish: Finish
+  view: CameraView
+  surface: SurfaceProps
+  quality: Quality
+  lighting: string
+  envPreset: string
+  autoRotate: boolean
+  showShadows: boolean
+  lightTune: LightTune
+  nodeTransforms: Record<string, NodeTransform>
+  hiddenNodes: string[]
+}
+
 export interface MaterialSlot {
   id: string
   label: string
 }
 
 interface ConfigState extends ConfigSnapshot {
-  past: ConfigSnapshot[]
-  future: ConfigSnapshot[]
+  past: HistoryState[]
+  future: HistoryState[]
   modelUrl: string | null
   slots: MaterialSlot[]
   surface: SurfaceProps
@@ -65,22 +90,12 @@ interface ConfigState extends ConfigSnapshot {
   setAutoRotate: (v: boolean) => void
   showShadows: boolean
   setShowShadows: (v: boolean) => void
-  lightTune: {
-    key: number
-    ambient: number
-    keyColor: string
-    keyPos: [number, number, number]
-  }
-  setLightTune: (
-    patch: Partial<{
-      key: number
-      ambient: number
-      keyColor: string
-      keyPos: [number, number, number]
-    }>,
-  ) => void
+  lightTune: LightTune
+  setLightTune: (patch: Partial<LightTune>) => void
   nodeTransforms: Record<string, NodeTransform>
   setNodeTransform: (name: string, t: NodeTransform | null) => void
+  hiddenNodes: string[]
+  setHiddenNodes: (names: string[]) => void
   setModelUrl: (url: string | null) => void
   setSlots: (slots: MaterialSlot[]) => void
   setComponent: (i: number) => void
@@ -100,22 +115,64 @@ const DEFAULTS: ConfigSnapshot = {
   view: '¾ VIEW',
 }
 
-const snapshot = (s: ConfigSnapshot): ConfigSnapshot => ({
+const snapshot = (s: ConfigState): HistoryState => ({
   component: s.component,
   color: s.color,
   finish: s.finish,
   view: s.view,
+  surface: { ...s.surface },
+  quality: s.quality,
+  lighting: s.lighting,
+  envPreset: s.envPreset,
+  autoRotate: s.autoRotate,
+  showShadows: s.showShadows,
+  lightTune: { ...s.lightTune, keyPos: [...s.lightTune.keyPos] as [number, number, number] },
+  nodeTransforms: Object.fromEntries(
+    Object.entries(s.nodeTransforms).map(([k, v]) => [
+      k,
+      {
+        position: [...v.position] as [number, number, number],
+        rotation: [...v.rotation] as [number, number, number],
+        scale: [...v.scale] as [number, number, number],
+      },
+    ]),
+  ),
+  hiddenNodes: [...s.hiddenNodes],
 })
+
+/** Fields a history step may patch. */
+type Patch = Partial<HistoryState>
 
 export const useConfigStore = create<ConfigState>()(
   persist(
     (set, get) => {
-      const commit = (patch: Partial<ConfigSnapshot>) =>
-        set((s) => ({
-          ...patch,
-          past: [...s.past.slice(-49), snapshot(s)],
-          future: [],
-        }))
+      // Continuous controls (sliders, numeric transform fields) would flood
+      // history — record at most one step per group per 800 ms.
+      const softTimes: Record<string, number> = {}
+      const SOFT_MS = 800
+
+      const apply = (patch: Patch, recordHistory: boolean) =>
+        set((s) =>
+          recordHistory
+            ? {
+                ...patch,
+                past: [...s.past.slice(-49), snapshot(s)],
+                future: [],
+              }
+            : patch,
+        )
+
+      const commit = (patch: Patch) => apply(patch, true)
+
+      const softCommit = (key: string, patch: Patch) => {
+        const now = Date.now()
+        if (now - (softTimes[key] ?? 0) > SOFT_MS) {
+          softTimes[key] = now
+          commit(patch)
+        } else {
+          apply(patch, false)
+        }
+      }
 
       return {
         ...DEFAULTS,
@@ -134,24 +191,32 @@ export const useConfigStore = create<ConfigState>()(
           ambient: 1,
           keyColor: '#ffffff',
           keyPos: [4, 6, 4],
+          envIntensity: 0.6,
         },
         nodeTransforms: {},
+        hiddenNodes: [],
 
-        setSurface: (patch) => set((s) => ({ surface: { ...s.surface, ...patch } })),
-        setQuality: (quality) => set({ quality }),
-        setLighting: (lighting) => set({ lighting }),
-        setEnvPreset: (envPreset) => set({ envPreset }),
-        setAutoRotate: (autoRotate) => set({ autoRotate }),
-        setShowShadows: (showShadows) => set({ showShadows }),
-        setLightTune: (patch) =>
-          set((s) => ({ lightTune: { ...s.lightTune, ...patch } })),
-        setNodeTransform: (name, t) =>
-          set((s) => {
-            const next = { ...s.nodeTransforms }
-            if (t) next[name] = t
-            else delete next[name]
-            return { nodeTransforms: next }
+        setSurface: (patch) =>
+          softCommit('surface', {
+            surface: { ...get().surface, ...patch },
           }),
+        setQuality: (quality) => commit({ quality }),
+        setLighting: (lighting) => commit({ lighting }),
+        setEnvPreset: (envPreset) => commit({ envPreset }),
+        setAutoRotate: (autoRotate) => commit({ autoRotate }),
+        setShowShadows: (showShadows) => commit({ showShadows }),
+        setLightTune: (patch) =>
+          softCommit('lightTune', {
+            lightTune: { ...get().lightTune, ...patch },
+          }),
+        setNodeTransform: (name, t) => {
+          const next = { ...get().nodeTransforms }
+          if (t) next[name] = t
+          else delete next[name]
+          if (t) softCommit(`node:${name}`, { nodeTransforms: next })
+          else commit({ nodeTransforms: next })
+        },
+        setHiddenNodes: (hiddenNodes) => commit({ hiddenNodes }),
 
         setModelUrl: (modelUrl) => set({ modelUrl, slots: [], component: 0 }),
         setSlots: (slots) => set({ slots }),
@@ -176,6 +241,7 @@ export const useConfigStore = create<ConfigState>()(
             const prev = s.past[s.past.length - 1]
             if (!prev) return s
             return {
+              ...s,
               ...prev,
               past: s.past.slice(0, -1),
               future: [snapshot(s), ...s.future],
@@ -187,6 +253,7 @@ export const useConfigStore = create<ConfigState>()(
             const next = s.future[0]
             if (!next) return s
             return {
+              ...s,
               ...next,
               past: [...s.past, snapshot(s)],
               future: s.future.slice(1),
@@ -209,6 +276,7 @@ export const useConfigStore = create<ConfigState>()(
         showShadows: s.showShadows,
         lightTune: s.lightTune,
         nodeTransforms: s.nodeTransforms,
+        hiddenNodes: s.hiddenNodes,
       }),
     },
   ),
@@ -237,6 +305,7 @@ export function exportConfig() {
     showShadows: s.showShadows,
     lightTune: s.lightTune,
     nodeTransforms: s.nodeTransforms,
+    hiddenNodes: s.hiddenNodes,
     modelUrl: s.modelUrl?.startsWith('blob:') ? null : s.modelUrl,
     exportedAt: new Date().toISOString(),
     schemaVersion: 1,

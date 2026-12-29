@@ -1,8 +1,9 @@
-import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Canvas, useThree } from '@react-three/fiber'
 import { ContactShadows, OrbitControls, useProgress } from '@react-three/drei'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
 import * as THREE from 'three'
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import type { Group, Material, MeshStandardMaterial, Object3D } from 'three'
 import { gsap } from '../lib/gsap'
 import { Scene } from './Scene'
@@ -121,10 +122,10 @@ function LightRig({
   )
 }
 
-function findNodeById(nodes: SceneNode[], id: string): SceneNode | null {
+function findNodeByName(nodes: SceneNode[], name: string): SceneNode | null {
   for (const n of nodes) {
-    if (n.id === id) return n
-    const found = findNodeById(n.children, id)
+    if (n.name === name) return n
+    const found = findNodeByName(n.children, name)
     if (found) return found
   }
   return null
@@ -174,6 +175,26 @@ function FocusControls({ target }: { target: THREE.Vector3 | null }) {
       onUpdate: () => controls.update(),
     })
   }, [target, controls])
+  return null
+}
+
+/** Procedural studio IBL (no HDR file needed) + intensity control. */
+function StudioEnvironment({ intensity }: { intensity: number }) {
+  const scene = useThree((s) => s.scene)
+  const gl = useThree((s) => s.gl)
+  useEffect(() => {
+    const pmrem = new THREE.PMREMGenerator(gl)
+    const tex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture
+    scene.environment = tex
+    return () => {
+      scene.environment = null
+      tex.dispose()
+      pmrem.dispose()
+    }
+  }, [gl, scene])
+  useEffect(() => {
+    scene.environmentIntensity = intensity
+  }, [scene, intensity])
   return null
 }
 
@@ -249,6 +270,8 @@ export function StudioMock({
   const autoRotate = useConfigStore((s) => s.autoRotate)
   const showShadows = useConfigStore((s) => s.showShadows)
   const lightTune = useConfigStore((s) => s.lightTune)
+  const hiddenNodeNames = useConfigStore((s) => s.hiddenNodes)
+  const nodeTransforms = useConfigStore((s) => s.nodeTransforms)
   const {
     setComponent,
     setColor,
@@ -264,6 +287,7 @@ export function StudioMock({
     setShowShadows,
     setLightTune,
     setNodeTransform,
+    setHiddenNodes,
     reset,
     undo,
     redo,
@@ -282,7 +306,6 @@ export function StudioMock({
   const [stats, setStats] = useState<ModelStats | null>(null)
   const [nodes, setNodes] = useState<SceneNode[]>([])
   const [nodeMap, setNodeMap] = useState<NodeRegistry>(new Map())
-  const [hiddenNodes, setHiddenNodes] = useState<Set<string>>(new Set())
   const [selectedNode, setSelectedNode] = useState<SceneNode | null>(null)
   const [focusTarget, setFocusTarget] = useState<THREE.Vector3 | null>(null)
   const [webglOk] = useState(() => webgl2Available())
@@ -307,16 +330,9 @@ export function StudioMock({
       setStats(info.stats)
       setNodes(info.nodes)
       setNodeMap(info.nodeMap)
-      setHiddenNodes(new Set())
       setSelectedNode(null)
-      // Re-apply persisted node transforms (keyed by node name)
-      const stored = useConfigStore.getState().nodeTransforms
-      for (const [name, t] of Object.entries(stored)) {
-        info.nodeMap.forEach((obj, id) => {
-          const node = findNodeById(info.nodes, id)
-          if (node?.name === name) applyNodeTransform(obj, t)
-        })
-      }
+      // Persisted node transforms + visibility are re-applied by the
+      // sync effect keyed on nodeTransforms/hiddenNodes.
     },
     [setSlots],
   )
@@ -367,21 +383,13 @@ export function StudioMock({
 
   const pickSwatch = (i: number) => applyColor(SWATCHES[i])
 
-  // Finish presets tween PBR properties (skipped for unlit materials;
-  // CUSTOM leaves values to the surface sliders)
+  // Finish presets drive the surface sliders (single source of truth for
+  // PBR props) — CUSTOM leaves them to manual adjustment.
   const pickFinish = (f: Finish) => {
     setFinish(f)
     if (f === 'CUSTOM') return
     const props = FINISH_PROPS[f]
-    for (const mat of targetMaterials()) {
-      if (!('roughness' in mat)) continue
-      gsap.to(mat, {
-        roughness: props.roughness,
-        metalness: props.metalness,
-        duration: 0.7,
-        ease: 'power2.inOut',
-      })
-    }
+    setSurface({ roughness: props.roughness, metalness: props.metalness })
   }
 
   // Component select: pulse feedback on the model
@@ -396,27 +404,8 @@ export function StudioMock({
     )
   }
 
-  /** Apply surface overrides (roughness/metalness/opacity/emissive). */
-  const applySurface = (patch: Partial<SurfaceProps>) => {
-    setSurface(patch)
-    const next = { ...useConfigStore.getState().surface, ...patch }
-    const emissive = new THREE.Color(next.emissive)
-    for (const mat of targetMaterials()) {
-      const m = mat as unknown as Record<string, unknown>
-      if ('roughness' in m) gsap.to(m, { roughness: next.roughness, duration: 0.4 })
-      if ('metalness' in m) gsap.to(m, { metalness: next.metalness, duration: 0.4 })
-      if ('opacity' in m) {
-        ;(mat as { transparent: boolean }).transparent = next.opacity < 1
-        gsap.to(m, { opacity: next.opacity, duration: 0.4 })
-      }
-      if ('emissive' in m && 'emissiveIntensity' in m) {
-        const e = (m.emissive as THREE.Color) ?? new THREE.Color()
-        gsap.to(e, { r: emissive.r, g: emissive.g, b: emissive.b, duration: 0.4 })
-        ;(m as { emissiveIntensity: number }).emissiveIntensity =
-          next.emissive === '#000000' ? 0 : 1
-      }
-    }
-  }
+  /** Apply surface overrides — the sync effect repaints materials. */
+  const applySurface = (patch: Partial<SurfaceProps>) => setSurface(patch)
 
   // Re-apply surface props when the active slot changes
   useEffect(() => {
@@ -440,6 +429,56 @@ export function StudioMock({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [component, slots])
+
+  // Undo/redo (and any store-driven change) must repaint the active slot:
+  // color + surface are the persisted source of truth for materials.
+  useEffect(() => {
+    const s = useConfigStore.getState()
+    const target = new THREE.Color(s.color)
+    const emissive = new THREE.Color(s.surface.emissive)
+    for (const mat of activeMaterials()) {
+      const m = mat as unknown as Record<string, unknown>
+      if ('color' in m) {
+        const c = (m as { color: THREE.Color }).color
+        if (c.getHexString() !== s.color.slice(1)) {
+          gsap.to(c, { r: target.r, g: target.g, b: target.b, duration: 0.4 })
+        }
+      }
+      if ('roughness' in m) (m as { roughness: number }).roughness = s.surface.roughness
+      if ('metalness' in m) (m as { metalness: number }).metalness = s.surface.metalness
+      if ('opacity' in m) {
+        ;(mat as { transparent: boolean }).transparent = s.surface.opacity < 1
+        ;(m as { opacity: number }).opacity = s.surface.opacity
+      }
+      if ('emissive' in m) {
+        const e = m.emissive as THREE.Color | undefined
+        e?.set(emissive)
+        if ('emissiveIntensity' in m) {
+          ;(m as { emissiveIntensity: number }).emissiveIntensity =
+            s.surface.emissive === '#000000' ? 0 : 1
+        }
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [color, surface, component, slots])
+
+  // Undo/redo for hierarchy: re-apply stored transforms + visibility.
+  useEffect(() => {
+    if (!nodes.length || !nodeMap.size) return
+    const hidden = new Set(hiddenNodeNames)
+    const walk = (list: SceneNode[]) =>
+      list.forEach((n) => {
+        const obj = nodeMap.get(n.id)
+        if (obj) obj.visible = !hidden.has(n.name)
+        walk(n.children)
+      })
+    walk(nodes)
+    for (const [name, t] of Object.entries(nodeTransforms)) {
+      const n = findNodeByName(nodes, name)
+      const obj = n ? nodeMap.get(n.id) : undefined
+      if (obj) applyNodeTransform(obj, t)
+    }
+  }, [nodeTransforms, hiddenNodeNames, nodes, nodeMap])
 
   /* ---------- Scene hierarchy: select / hide / transform ---------- */
 
@@ -466,12 +505,11 @@ export function StudioMock({
   const toggleNodeVisible = (node: SceneNode) => {
     const obj = nodeMap.get(node.id)
     if (!obj) return
-    const next = new Set(hiddenNodes)
-    const visible = next.has(node.id) ? true : false
-    if (visible) next.delete(node.id)
-    else next.add(node.id)
+    const next = hiddenNodeNames.includes(node.name)
+      ? hiddenNodeNames.filter((n) => n !== node.name)
+      : [...hiddenNodeNames, node.name]
     setHiddenNodes(next)
-    obj.visible = visible
+    obj.visible = !next.includes(node.name)
   }
 
   /** Current transform for the selected node (store override or live). */
@@ -720,6 +758,17 @@ export function StudioMock({
   const activeSwatch = SWATCHES.indexOf(color)
   const activeLabel = labels[Math.min(component, labels.length - 1)]
   const selT = selectedTransform()
+  // Hierarchy rows key visibility by node id; the store tracks names.
+  const hiddenIds = useMemo(() => {
+    const ids = new Set<string>()
+    const walk = (list: SceneNode[]) =>
+      list.forEach((n) => {
+        if (hiddenNodeNames.includes(n.name)) ids.add(n.id)
+        walk(n.children)
+      })
+    walk(nodes)
+    return ids
+  }, [nodes, hiddenNodeNames])
 
   return (
     <section className="studio" id="studio">
@@ -763,7 +812,7 @@ export function StudioMock({
                   <p className="panel-label mono">HIERARCHY</p>
                   <Hierarchy
                     nodes={nodes}
-                    hidden={hiddenNodes}
+                    hidden={hiddenIds}
                     selectedId={selectedNode?.id ?? null}
                     onSelect={selectNode}
                     onToggleVisible={toggleNodeVisible}
@@ -810,6 +859,7 @@ export function StudioMock({
                       <fog attach="fog" args={['#0c0e0c', 14, 26]} />
                     )}
                     <LightRig preset={lighting} tune={lightTune} />
+                    <StudioEnvironment intensity={lightTune.envIntensity} />
                     <FocusControls target={focusTarget} />
                     <Suspense fallback={null}>
                       {modelUrl ? (
@@ -1081,6 +1131,14 @@ export function StudioMock({
                     />
                   </label>
                 ))}
+                <label className="slider-row">
+                  <span className="mono">ENV {Math.round(lightTune.envIntensity * 100)}%</span>
+                  <input
+                    type="range" min={0} max={1.5} step={0.05}
+                    value={lightTune.envIntensity}
+                    onChange={(e) => setLightTune({ envIntensity: +e.target.value })}
+                  />
+                </label>
               </div>
 
               <p className="panel-label mono">ENVIRONMENT</p>

@@ -74,6 +74,7 @@ export function EditorPage() {
         // Persisted studio state: lighting/env/quality/shadows/rotation/tuning
         const lt = cfg.lightTune as Record<string, unknown> | undefined
         const nt = cfg.nodeTransforms as Record<string, unknown> | undefined
+        const hn = cfg.hiddenNodes
         useConfigStore.setState({
           quality: cfg.quality === 'LOW' || cfg.quality === 'HIGH' ? cfg.quality : 'BALANCED',
           lighting: typeof cfg.lighting === 'string' ? cfg.lighting : 'SOFT STUDIO',
@@ -88,11 +89,14 @@ export function EditorPage() {
               Array.isArray(lt?.keyPos) && lt.keyPos.length === 3
                 ? (lt.keyPos as [number, number, number])
                 : [4, 6, 4],
+            envIntensity:
+              typeof lt?.envIntensity === 'number' ? lt.envIntensity : 0.6,
           },
           nodeTransforms:
             nt && typeof nt === 'object'
               ? (nt as never)
               : {},
+          hiddenNodes: Array.isArray(hn) ? (hn as string[]) : [],
         })
         setState('ready')
       } catch {
@@ -122,6 +126,7 @@ export function EditorPage() {
           showShadows: s.showShadows,
           lightTune: s.lightTune,
           nodeTransforms: s.nodeTransforms,
+          hiddenNodes: s.hiddenNodes,
         },
         // Persist the portable asset reference while the resolved signed
         // URL is still the active model; a replaced model stores its URL.
