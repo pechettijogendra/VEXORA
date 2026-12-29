@@ -1,27 +1,67 @@
-import { useLenis } from './hooks/useLenis'
-import { Nav } from './components/Nav'
-import { Hero } from './components/Hero'
-import { Marquee } from './components/Marquee'
-import { Features } from './components/Features'
-import { StudioMock } from './components/StudioMock'
-import { Footer } from './components/Footer'
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
+import { Landing } from './pages/Landing'
+import { AuthPage } from './pages/AuthPage'
+import { OnboardingPage } from './pages/OnboardingPage'
+import { StudioLayout } from './pages/studio/StudioLayout'
+import { OverviewPage } from './pages/studio/OverviewPage'
+import { ProjectsPage } from './pages/studio/ProjectsPage'
+import { NewProjectPage } from './pages/studio/NewProjectPage'
+import { RecentPage } from './pages/studio/RecentPage'
+import { TemplatesPage } from './pages/studio/TemplatesPage'
+import { ProfilePage } from './pages/studio/ProfilePage'
+import { SettingsPage } from './pages/studio/SettingsPage'
+import { EditorPage } from './pages/EditorPage'
+import { FeaturesPage } from './pages/FeaturesPage'
+import { ExplorePage } from './pages/ExplorePage'
+import { RequireAuth } from './components/RequireAuth'
 import './App.css'
 
-function App() {
-  useLenis()
-
+export default function App() {
   return (
-    <>
-      <Nav />
-      <main>
-        <Hero />
-        <Marquee />
-        <Features />
-        <StudioMock />
-      </main>
-      <Footer />
-    </>
+    <BrowserRouter>
+      <Routes>
+        <Route path="/" element={<Landing />} />
+        <Route path="/features" element={<FeaturesPage />} />
+        <Route path="/explore" element={<ExplorePage />} />
+        <Route path="/auth" element={<AuthPage />} />
+
+        <Route
+          path="/onboarding"
+          element={
+            <RequireAuth>
+              <OnboardingPage />
+            </RequireAuth>
+          }
+        />
+
+        <Route
+          path="/studio"
+          element={
+            <RequireAuth>
+              <StudioLayout />
+            </RequireAuth>
+          }
+        >
+          <Route index element={<OverviewPage />} />
+          <Route path="projects" element={<ProjectsPage />} />
+          <Route path="projects/new" element={<NewProjectPage />} />
+          <Route path="recent" element={<RecentPage />} />
+          <Route path="templates" element={<TemplatesPage />} />
+          <Route path="profile" element={<ProfilePage />} />
+          <Route path="settings" element={<SettingsPage />} />
+        </Route>
+
+        <Route
+          path="/editor/:projectId"
+          element={
+            <RequireAuth>
+              <EditorPage />
+            </RequireAuth>
+          }
+        />
+
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </BrowserRouter>
   )
 }
-
-export default App

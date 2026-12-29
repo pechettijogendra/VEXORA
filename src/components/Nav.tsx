@@ -1,11 +1,14 @@
+import { Link } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
 
 export function Nav() {
-  const { user, loading, configured, signInWithGoogle, signOut } = useAuth()
+  const { user, loading, configured } = useAuth()
+  const meta = (user?.user_metadata ?? {}) as Record<string, string | undefined>
+  const avatar = meta.avatar_url ?? meta.picture
 
   return (
     <nav className="nav">
-      <a className="nav-brand" href="#top">
+      <Link className="nav-brand" to="/">
         <svg viewBox="0 0 64 64" aria-hidden="true">
           <rect width="64" height="64" rx="14" fill="#A5D66F" />
           <path
@@ -18,33 +21,28 @@ export function Nav() {
           />
         </svg>
         <span>VEXORA</span>
-      </a>
+      </Link>
       <div className="nav-links">
-        <a href="#studio">Studio</a>
-        <a href="#features">Engine</a>
-        <a href="#footer">Docs</a>
+        <a href="/#studio">Studio</a>
+        <Link to="/features">Engine</Link>
+        <Link to="/explore">Explore</Link>
       </div>
       <div className="nav-actions">
-        {configured && !loading && (
-          user ? (
-            <button className="nav-auth" onClick={signOut} title={user.email ?? ''}>
-              <img
-                className="nav-avatar"
-                src={user.user_metadata?.avatar_url ?? ''}
-                alt=""
-                referrerPolicy="no-referrer"
-              />
-              <span>SIGN OUT</span>
-            </button>
-          ) : (
-            <button className="nav-auth" onClick={signInWithGoogle}>
-              SIGN IN
-            </button>
-          )
+        {configured && !loading && user ? (
+          <Link className="nav-auth" to="/studio">
+            {avatar ? (
+              <img className="nav-avatar" src={avatar} alt="" referrerPolicy="no-referrer" />
+            ) : null}
+            <span>WORKSPACE</span>
+          </Link>
+        ) : (
+          <Link className="nav-auth" to="/auth">
+            SIGN IN
+          </Link>
         )}
-        <a className="nav-cta" href="#studio">
-          Launch App
-        </a>
+        <Link className="nav-cta" to={user ? '/studio' : '/auth'}>
+          {user ? 'OPEN STUDIO' : 'Launch App'}
+        </Link>
       </div>
     </nav>
   )
