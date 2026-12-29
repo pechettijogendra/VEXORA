@@ -35,6 +35,8 @@ import {
 import { parseConfig } from '../lib/configSchema'
 import { validateModelFile } from '../lib/modelValidation'
 import { ErrorBoundary, webgl2Available } from './ErrorBoundary'
+import { Modal } from './Modal'
+import { listModels, modelSignedUrl, type AssetItem } from '../lib/assets'
 
 const FALLBACK_COMPONENTS = ['MF_UPPER', 'MF_SOLE', 'MF_LACES', 'MF_TONGUE', 'MF_LOGO']
 const SWATCHES = ['#111311', '#F5F5F0', '#A5D66F', '#898D88', '#B4552D']
@@ -224,7 +226,13 @@ function CameraRig({ view }: { view: CameraView }) {
   return null
 }
 
-export function StudioMock({ onSaveRequest }: { onSaveRequest?: () => void } = {}) {
+export function StudioMock({
+  onSaveRequest,
+  onLoadAsset,
+}: {
+  onSaveRequest?: () => void
+  onLoadAsset?: (signedUrl: string, assetPath: string) => void
+} = {}) {
   const component = useConfigStore((s) => s.component)
   const color = useConfigStore((s) => s.color)
   const finish = useConfigStore((s) => s.finish)
@@ -277,6 +285,9 @@ export function StudioMock({ onSaveRequest }: { onSaveRequest?: () => void } = {
   const [webglOk] = useState(() => webgl2Available())
   const [applyAll, setApplyAll] = useState(false)
   const [mobilePanels, setMobilePanels] = useState(false)
+  const [assetsOpen, setAssetsOpen] = useState(false)
+  const [assets, setAssets] = useState<AssetItem[]>([])
+  const [assetsLoading, setAssetsLoading] = useState(false)
   const [colorHistory, setColorHistory] = useState<string[]>(() => {
     try {
       return JSON.parse(localStorage.getItem('vexora-color-history') ?? '[]')
@@ -556,6 +567,35 @@ export function StudioMock({ onSaveRequest }: { onSaveRequest?: () => void } = {
     const current = useConfigStore.getState().modelUrl
     if (current?.startsWith('blob:')) URL.revokeObjectURL(current)
     setModelUrl(SAMPLE_MODEL)
+  }
+
+  // Asset library picker — signed URLs keep private models fetchable
+  const openAssets = async () => {
+    if (!user) {
+      signInWithGoogle()
+      return
+    }
+    setAssetsOpen(true)
+    setAssetsLoading(true)
+    try {
+      setAssets(await listModels(user.id))
+    } catch {
+      setAssets([])
+    } finally {
+      setAssetsLoading(false)
+    }
+  }
+
+  const pickAsset = async (a: AssetItem) => {
+    try {
+      const url = await modelSignedUrl(a.path)
+      if (onLoadAsset) onLoadAsset(url, a.path)
+      else setModelUrl(url)
+      setAssetsOpen(false)
+      setCloudMsg(`LOADED ${a.name.toUpperCase()}`)
+    } catch {
+      setCloudMsg('ASSET LOAD FAILED')
+    }
   }
 
   // JSON config import — schema-validated before touching the store
@@ -1100,6 +1140,9 @@ export function StudioMock({ onSaveRequest }: { onSaveRequest?: () => void } = {
               <button className="cam-btn mono" onClick={loadSample}>
                 SAMPLE
               </button>
+              <button className="cam-btn mono" onClick={() => void openAssets()}>
+                MY ASSETS
+              </button>
               <button
                 className="cam-btn mono"
                 onClick={() => modelFileRef.current?.click()}
@@ -1151,6 +1194,33 @@ export function StudioMock({ onSaveRequest }: { onSaveRequest?: () => void } = {
           </div>
         </div>
       </Reveal>
+
+      {assetsOpen && (
+        <Modal title="My assets" onClose={() => setAssetsOpen(false)}>
+          {assetsLoading ? (
+            <p className="mono page-note">LOADING…</p>
+          ) : assets.length === 0 ? (
+            <p className="mono page-note">
+              NO UPLOADED MODELS — ADD SOME IN STUDIO → ASSETS
+            </p>
+          ) : (
+            <div className="asset-pick-list">
+              {assets.map((a) => (
+                <button
+                  key={a.path}
+                  className="panel-item mono"
+                  onClick={() => void pickAsset(a)}
+                >
+                  {a.name}
+                  <span className="asset-pick-size">
+                    {(a.size / 1024 / 1024).toFixed(1)} MB
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </Modal>
+      )}
     </section>
   )
 }

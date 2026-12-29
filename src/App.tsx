@@ -8,6 +8,7 @@ import { ProjectsPage } from './pages/studio/ProjectsPage'
 import { NewProjectPage } from './pages/studio/NewProjectPage'
 import { RecentPage } from './pages/studio/RecentPage'
 import { TemplatesPage } from './pages/studio/TemplatesPage'
+import { AssetsPage } from './pages/studio/AssetsPage'
 import { ProfilePage } from './pages/studio/ProfilePage'
 import { SettingsPage } from './pages/studio/SettingsPage'
 import { EditorPage } from './pages/EditorPage'
@@ -50,6 +51,7 @@ export default function App() {
           <Route path="projects/new" element={<NewProjectPage />} />
           <Route path="recent" element={<RecentPage />} />
           <Route path="templates" element={<TemplatesPage />} />
+          <Route path="assets" element={<AssetsPage />} />
           <Route path="profile" element={<ProfilePage />} />
           <Route path="settings" element={<SettingsPage />} />
         </Route>

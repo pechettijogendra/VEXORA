@@ -14,7 +14,8 @@ function timeAgo(iso: string) {
 
 function modelName(url: string | null) {
   if (!url) return 'Empty scene'
-  const base = url.split('/').pop() ?? url
+  const clean = url.startsWith('asset:') ? url.slice(6) : url
+  const base = clean.split('/').pop() ?? clean
   return base.replace(/\.(glb|gltf)$/i, '')
 }
 

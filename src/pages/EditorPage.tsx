@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
 import { getProject, updateProject, type Project } from '../lib/db'
-import { uploadThumbnail } from '../lib/supabase'
+import { uploadThumbnail, ASSETS_BUCKET, getSignedUrl } from '../lib/supabase'
 import { useConfigStore } from '../store/configStore'
 import { StudioMock } from '../components/StudioMock'
 
@@ -15,6 +15,14 @@ export function EditorPage() {
   const [lastSaved, setLastSaved] = useState<Date | null>(null)
   const [name, setName] = useState('')
   const hydrated = useRef(false)
+  // Tracks an `asset:` model reference: { signed: resolved URL, stored: `asset:path` }
+  const assetRef = useRef<{ signed: string; stored: string } | null>(null)
+
+  /** Called by the editor when a library asset is picked. */
+  const handleLoadAsset = useCallback((signedUrl: string, assetPath: string) => {
+    assetRef.current = { signed: signedUrl, stored: `asset:${assetPath}` }
+    useConfigStore.getState().setModelUrl(signedUrl)
+  }, [])
 
   // Load project and hydrate the configurator store once
   useEffect(() => {
@@ -37,7 +45,18 @@ export function EditorPage() {
           finish: typeof cfg.finish === 'string' ? (cfg.finish as never) : undefined,
           view: typeof cfg.view === 'string' ? (cfg.view as never) : undefined,
         })
-        store.setModelUrl(p.model_url ?? null)
+        // `asset:` references resolve to a 1h signed URL for the loader;
+        // the portable `asset:path` form is what we persist back.
+        if (p.model_url?.startsWith('asset:')) {
+          const path = p.model_url.slice(6)
+          const signed = await getSignedUrl(ASSETS_BUCKET, path, 3600)
+          if (signed) {
+            assetRef.current = { signed, stored: p.model_url }
+            useConfigStore.getState().setModelUrl(signed)
+          }
+        } else {
+          store.setModelUrl(p.model_url ?? null)
+        }
         const surf = cfg.surface as Record<string, unknown> | undefined
         if (surf && typeof surf === 'object') {
           useConfigStore.setState({
@@ -101,7 +120,12 @@ export function EditorPage() {
           lightTune: s.lightTune,
           nodeTransforms: s.nodeTransforms,
         },
-        model_url: s.modelUrl,
+        // Persist the portable asset reference while the resolved signed
+        // URL is still the active model; a replaced model stores its URL.
+        model_url:
+          assetRef.current && s.modelUrl === assetRef.current.signed
+            ? assetRef.current.stored
+            : s.modelUrl,
       })
       setSaveState('saved')
       setLastSaved(new Date())
@@ -208,7 +232,7 @@ export function EditorPage() {
         </button>
       </header>
       <div className="editor-body">
-        <StudioMock onSaveRequest={handleSaveRequest} />
+        <StudioMock onSaveRequest={handleSaveRequest} onLoadAsset={handleLoadAsset} />
       </div>
     </div>
   )

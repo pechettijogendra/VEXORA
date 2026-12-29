@@ -8,6 +8,7 @@ const NAV = [
   { to: '/studio/projects', label: 'MY PROJECTS' },
   { to: '/studio/recent', label: 'RECENT' },
   { to: '/studio/templates', label: 'TEMPLATES' },
+  { to: '/studio/assets', label: 'ASSETS' },
   { to: '/studio/profile', label: 'PROFILE' },
   { to: '/studio/settings', label: 'SETTINGS' },
 ]

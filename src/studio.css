@@ -1917,3 +1917,53 @@
 .mobile-panels-btn {
   display: none;
 }
+
+/* ============ ASSET LIBRARY ============ */
+
+.asset-search {
+  background: rgba(245, 245, 240, 0.06);
+  border: 1px solid rgba(245, 245, 240, 0.15);
+  color: var(--ivory);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  padding: 10px 14px;
+  min-width: 220px;
+}
+
+.asset-error {
+  color: #e0655f;
+}
+
+.asset-thumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, #1c1f1b, #111311);
+}
+
+.asset-thumb-type {
+  font-size: 11px;
+  letter-spacing: 0.28em;
+  color: var(--lime);
+}
+
+.asset-card strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.asset-pick-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.asset-pick-size {
+  float: right;
+  color: var(--stone);
+  font-size: 8px;
+}
