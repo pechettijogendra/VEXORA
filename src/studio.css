@@ -1634,3 +1634,286 @@
 .mock-bottom {
   flex-wrap: wrap;
 }
+
+/* ============ HIERARCHY / TRANSFORM / COLOR STUDIO ============ */
+
+.hierarchy {
+  max-height: 220px;
+  overflow-y: auto;
+  margin-bottom: 14px;
+  border: 1px solid rgba(245, 245, 240, 0.1);
+}
+
+.hier-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border-bottom: 1px solid rgba(245, 245, 240, 0.06);
+}
+
+.hier-row.active {
+  background: rgba(165, 214, 111, 0.1);
+}
+
+.hier-row.hidden .hier-name {
+  opacity: 0.35;
+  text-decoration: line-through;
+}
+
+.hier-toggle {
+  width: 16px;
+  background: none;
+  border: none;
+  color: var(--stone);
+  font-size: 9px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.hier-name {
+  flex: 1;
+  text-align: left;
+  background: none;
+  border: none;
+  color: rgba(245, 245, 240, 0.75);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 2px 0;
+}
+
+.hier-name:hover {
+  color: var(--lime);
+}
+
+.hier-eye {
+  background: none;
+  border: none;
+  color: rgba(245, 245, 240, 0.5);
+  font-size: 10px;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.hier-eye.off {
+  color: var(--stone);
+}
+
+.color-extras {
+  margin-bottom: 22px;
+}
+
+.hex-input {
+  flex: 1;
+  background: rgba(245, 245, 240, 0.06);
+  border: 1px solid rgba(245, 245, 240, 0.15);
+  color: var(--ivory);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  padding: 6px 8px;
+  width: 100%;
+  text-transform: uppercase;
+}
+
+.rgb-row {
+  display: flex;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.rgb-cell {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.rgb-cell span {
+  font-size: 8px;
+  color: var(--stone);
+  letter-spacing: 0.14em;
+}
+
+.rgb-cell input {
+  width: 100%;
+  background: rgba(245, 245, 240, 0.06);
+  border: 1px solid rgba(245, 245, 240, 0.15);
+  color: var(--ivory);
+  font-size: 10px;
+  padding: 5px;
+}
+
+.color-history {
+  display: flex;
+  gap: 5px;
+  margin: 8px 0;
+  flex-wrap: wrap;
+}
+
+.color-history .swatch {
+  width: 18px;
+  height: 18px;
+}
+
+.apply-all {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 8px;
+  letter-spacing: 0.14em;
+  color: var(--stone);
+  cursor: pointer;
+  margin: 10px 0 8px;
+}
+
+.apply-all input {
+  accent-color: var(--lime);
+}
+
+.transform-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.transform-axis {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.transform-axis > span {
+  font-size: 8px;
+  color: var(--stone);
+  width: 34px;
+  flex-shrink: 0;
+}
+
+.transform-axis input {
+  flex: 1;
+  min-width: 0;
+  background: rgba(245, 245, 240, 0.06);
+  border: 1px solid rgba(245, 245, 240, 0.15);
+  color: var(--ivory);
+  font-size: 10px;
+  padding: 5px 4px;
+}
+
+/* ============ VIEWPORT OVERLAYS ============ */
+
+.load-progress {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  background: rgba(17, 19, 17, 0.85);
+  border: 1px solid rgba(165, 214, 111, 0.35);
+  color: var(--lime);
+  font-size: 9px;
+  letter-spacing: 0.2em;
+  padding: 8px 14px;
+  z-index: 4;
+}
+
+.webgl-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background: var(--carbon);
+  color: var(--ivory);
+  text-align: center;
+  padding: 32px;
+  z-index: 5;
+}
+
+.webgl-fallback .mono {
+  color: var(--lime);
+  font-size: 11px;
+  letter-spacing: 0.24em;
+}
+
+.webgl-fallback p {
+  font-size: 12px;
+  color: var(--stone);
+  max-width: 320px;
+  line-height: 1.6;
+}
+
+.webgl-fallback .mini-btn {
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  color: var(--carbon);
+  background: var(--lime);
+  border: none;
+  padding: 10px 20px;
+  cursor: pointer;
+}
+
+/* ============ MOBILE EDITOR ============ */
+
+@media (max-width: 960px) {
+  .mock {
+    border: none;
+  }
+
+  .mock-body {
+    position: relative;
+    grid-template-columns: 1fr;
+    min-height: 60vh;
+  }
+
+  .mock-left,
+  .mock-right {
+    display: none;
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: min(280px, 85vw);
+    z-index: 6;
+    overflow-y: auto;
+    box-shadow: 0 0 40px rgba(0, 0, 0, 0.4);
+  }
+
+  .mock-body.panels-open .mock-left {
+    display: block;
+    left: 0;
+  }
+
+  .mock-body.panels-open .mock-right {
+    display: block;
+    right: 0;
+  }
+
+  .mobile-panels-btn {
+    display: inline-block;
+  }
+
+  .mock-bottom {
+    position: sticky;
+    bottom: 0;
+    background: var(--carbon);
+    padding: 8px 0;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+  }
+
+  .mock-tools {
+    flex-wrap: nowrap;
+  }
+}
+
+.mobile-panels-btn {
+  display: none;
+}

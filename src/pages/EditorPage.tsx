@@ -49,6 +49,29 @@ export function EditorPage() {
             },
           })
         }
+        // Persisted studio state: lighting/env/quality/shadows/rotation/tuning
+        const lt = cfg.lightTune as Record<string, unknown> | undefined
+        const nt = cfg.nodeTransforms as Record<string, unknown> | undefined
+        useConfigStore.setState({
+          quality: cfg.quality === 'LOW' || cfg.quality === 'HIGH' ? cfg.quality : 'BALANCED',
+          lighting: typeof cfg.lighting === 'string' ? cfg.lighting : 'SOFT STUDIO',
+          envPreset: typeof cfg.envPreset === 'string' ? cfg.envPreset : 'CARBON',
+          autoRotate: cfg.autoRotate === true,
+          showShadows: cfg.showShadows !== false,
+          lightTune: {
+            key: typeof lt?.key === 'number' ? lt.key : 1,
+            ambient: typeof lt?.ambient === 'number' ? lt.ambient : 1,
+            keyColor: typeof lt?.keyColor === 'string' ? lt.keyColor : '#ffffff',
+            keyPos:
+              Array.isArray(lt?.keyPos) && lt.keyPos.length === 3
+                ? (lt.keyPos as [number, number, number])
+                : [4, 6, 4],
+          },
+          nodeTransforms:
+            nt && typeof nt === 'object'
+              ? (nt as never)
+              : {},
+        })
         setState('ready')
       } catch {
         setState('error')
@@ -70,6 +93,13 @@ export function EditorPage() {
           finish: s.finish,
           view: s.view,
           surface: s.surface,
+          quality: s.quality,
+          lighting: s.lighting,
+          envPreset: s.envPreset,
+          autoRotate: s.autoRotate,
+          showShadows: s.showShadows,
+          lightTune: s.lightTune,
+          nodeTransforms: s.nodeTransforms,
         },
         model_url: s.modelUrl,
       })

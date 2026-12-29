@@ -1,13 +1,20 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Canvas, useThree } from '@react-three/fiber'
-import { ContactShadows, OrbitControls } from '@react-three/drei'
+import { ContactShadows, OrbitControls, useProgress } from '@react-three/drei'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
 import * as THREE from 'three'
-import type { Group, Material, MeshStandardMaterial } from 'three'
+import type { Group, Material, MeshStandardMaterial, Object3D } from 'three'
 import { gsap } from '../lib/gsap'
 import { Scene } from './Scene'
 import { ModelLoader } from './ModelLoader'
-import type { MaterialRegistry, ModelStats } from './ModelLoader'
+import type {
+  MaterialRegistry,
+  ModelInfo,
+  ModelStats,
+  NodeRegistry,
+  SceneNode,
+} from './ModelLoader'
+import { Hierarchy } from './Hierarchy'
 import { Reveal } from './Reveal'
 import {
   useConfigStore,
@@ -15,7 +22,8 @@ import {
   FINISH_PROPS,
   type CameraView,
   type Finish,
-  type MaterialSlot,
+  type NodeTransform,
+  type Quality,
   type SurfaceProps,
 } from '../store/configStore'
 import { useAuth } from '../hooks/useAuth'
@@ -26,10 +34,11 @@ import {
 } from '../lib/supabase'
 import { parseConfig } from '../lib/configSchema'
 import { validateModelFile } from '../lib/modelValidation'
+import { ErrorBoundary, webgl2Available } from './ErrorBoundary'
 
 const FALLBACK_COMPONENTS = ['MF_UPPER', 'MF_SOLE', 'MF_LACES', 'MF_TONGUE', 'MF_LOGO']
 const SWATCHES = ['#111311', '#F5F5F0', '#A5D66F', '#898D88', '#B4552D']
-const FINISHES: Finish[] = ['MATTE', 'SATIN', 'GLOSS']
+const FINISHES: Finish[] = ['MATTE', 'SATIN', 'GLOSS', 'METALLIC', 'CUSTOM']
 const CAMERAS: CameraView[] = [
   'FRONT',
   'BACK',
@@ -88,15 +97,93 @@ const ENV_BG: Record<EnvPreset, string> = {
 }
 
 /** Preset-driven studio light rig — renders inside the Canvas. */
-function LightRig({ preset }: { preset: LightingPreset }) {
+function LightRig({
+  preset,
+  tune,
+}: {
+  preset: LightingPreset
+  tune: { key: number; ambient: number; keyColor: string; keyPos: [number, number, number] }
+}) {
   const l = LIGHT_RIG[preset]
   return (
     <>
-      <ambientLight intensity={l.ambient} />
-      <directionalLight position={[4, 6, 4]} intensity={l.key} color={l.keyColor} />
+      <ambientLight intensity={l.ambient * tune.ambient} />
+      <directionalLight
+        position={tune.keyPos}
+        intensity={l.key * tune.key}
+        color={tune.keyColor}
+      />
       <directionalLight position={[-5, 3, -3]} intensity={l.fill} color="#ffffff" />
       <directionalLight position={[-3, 5, -6]} intensity={l.rim} color={l.rimColor} />
     </>
+  )
+}
+
+function findNodeById(nodes: SceneNode[], id: string): SceneNode | null {
+  for (const n of nodes) {
+    if (n.id === id) return n
+    const found = findNodeById(n.children, id)
+    if (found) return found
+  }
+  return null
+}
+
+function applyNodeTransform(obj: Object3D, t: NodeTransform) {
+  obj.position.set(t.position[0], t.position[1], t.position[2])
+  obj.rotation.set(
+    (t.rotation[0] * Math.PI) / 180,
+    (t.rotation[1] * Math.PI) / 180,
+    (t.rotation[2] * Math.PI) / 180,
+  )
+  obj.scale.set(t.scale[0], t.scale[1], t.scale[2])
+}
+
+function nodeTransformOf(obj: Object3D): NodeTransform {
+  return {
+    position: [+obj.position.x.toFixed(3), +obj.position.y.toFixed(3), +obj.position.z.toFixed(3)],
+    rotation: [
+      +((obj.rotation.x * 180) / Math.PI).toFixed(1),
+      +((obj.rotation.y * 180) / Math.PI).toFixed(1),
+      +((obj.rotation.z * 180) / Math.PI).toFixed(1),
+    ],
+    scale: [+obj.scale.x.toFixed(3), +obj.scale.y.toFixed(3), +obj.scale.z.toFixed(3)],
+  }
+}
+
+const QUALITY_DPR: Record<Quality, [number, number]> = {
+  LOW: [1, 1],
+  BALANCED: [1, 1.5],
+  HIGH: [1, 2],
+}
+
+/** Smoothly moves the orbit target to a node's world position (focus). */
+function FocusControls({ target }: { target: THREE.Vector3 | null }) {
+  const controls = useThree(
+    (s) => s.controls as OrbitControlsImpl | null,
+  )
+  useEffect(() => {
+    if (!controls || !target) return
+    gsap.to(controls.target, {
+      x: target.x,
+      y: target.y,
+      z: target.z,
+      duration: 0.6,
+      ease: 'power2.inOut',
+      onUpdate: () => controls.update(),
+    })
+  }, [target, controls])
+  return null
+}
+
+/** Loading overlay driven by drei's shared progress store. */
+function LoadProgress() {
+  const { active, progress } = useProgress()
+  if (!active) return null
+  return (
+    <div className="load-progress mono">
+      <span>LOADING MODEL</span>
+      <span>{Math.round(progress)}%</span>
+    </div>
   )
 }
 
@@ -145,6 +232,12 @@ export function StudioMock({ onSaveRequest }: { onSaveRequest?: () => void } = {
   const modelUrl = useConfigStore((s) => s.modelUrl)
   const slots = useConfigStore((s) => s.slots)
   const surface = useConfigStore((s) => s.surface)
+  const quality = useConfigStore((s) => s.quality)
+  const lighting = useConfigStore((s) => s.lighting) as LightingPreset
+  const envPreset = useConfigStore((s) => s.envPreset) as EnvPreset
+  const autoRotate = useConfigStore((s) => s.autoRotate)
+  const showShadows = useConfigStore((s) => s.showShadows)
+  const lightTune = useConfigStore((s) => s.lightTune)
   const {
     setComponent,
     setColor,
@@ -153,6 +246,13 @@ export function StudioMock({ onSaveRequest }: { onSaveRequest?: () => void } = {
     setModelUrl,
     setSlots,
     setSurface,
+    setQuality,
+    setLighting,
+    setEnvPreset,
+    setAutoRotate,
+    setShowShadows,
+    setLightTune,
+    setNodeTransform,
     reset,
     undo,
     redo,
@@ -169,17 +269,40 @@ export function StudioMock({ onSaveRequest }: { onSaveRequest?: () => void } = {
   const [dragging, setDragging] = useState(false)
   const [cloudMsg, setCloudMsg] = useState('')
   const [stats, setStats] = useState<ModelStats | null>(null)
-  const [lighting, setLighting] = useState<LightingPreset>('SOFT STUDIO')
-  const [env, setEnv] = useState<EnvPreset>('CARBON')
-  const [autoRotate, setAutoRotate] = useState(false)
-  const [showShadows, setShowShadows] = useState(true)
+  const [nodes, setNodes] = useState<SceneNode[]>([])
+  const [nodeMap, setNodeMap] = useState<NodeRegistry>(new Map())
+  const [hiddenNodes, setHiddenNodes] = useState<Set<string>>(new Set())
+  const [selectedNode, setSelectedNode] = useState<SceneNode | null>(null)
+  const [focusTarget, setFocusTarget] = useState<THREE.Vector3 | null>(null)
+  const [webglOk] = useState(() => webgl2Available())
+  const [applyAll, setApplyAll] = useState(false)
+  const [mobilePanels, setMobilePanels] = useState(false)
+  const [colorHistory, setColorHistory] = useState<string[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('vexora-color-history') ?? '[]')
+    } catch {
+      return []
+    }
+  })
   const { user, signInWithGoogle } = useAuth()
 
   const onModelReady = useCallback(
-    (newSlots: MaterialSlot[], registry: MaterialRegistry, modelStats: ModelStats) => {
-      registryRef.current = registry
-      setSlots(newSlots)
-      setStats(modelStats)
+    (info: ModelInfo) => {
+      registryRef.current = info.registry
+      setSlots(info.slots)
+      setStats(info.stats)
+      setNodes(info.nodes)
+      setNodeMap(info.nodeMap)
+      setHiddenNodes(new Set())
+      setSelectedNode(null)
+      // Re-apply persisted node transforms (keyed by node name)
+      const stored = useConfigStore.getState().nodeTransforms
+      for (const [name, t] of Object.entries(stored)) {
+        info.nodeMap.forEach((obj, id) => {
+          const node = findNodeById(info.nodes, id)
+          if (node?.name === name) applyNodeTransform(obj, t)
+        })
+      }
     },
     [setSlots],
   )
@@ -193,11 +316,29 @@ export function StudioMock({ onSaveRequest }: { onSaveRequest?: () => void } = {
     return bodyMat.current ? [bodyMat.current] : []
   }
 
+  // Materials targeted by color/finish edits — active slot, or every
+  // slot when "apply to all parts" is on.
+  const targetMaterials = (): Material[] => {
+    if (applyAll && modelUrl && slots.length > 0) {
+      return slots.flatMap((s) => registryRef.current.get(s.id) ?? [])
+    }
+    return activeMaterials()
+  }
+
+  const pushColorHistory = (hex: string) => {
+    setColorHistory((h) => {
+      const next = [hex, ...h.filter((c) => c !== hex)].slice(0, 8)
+      localStorage.setItem('vexora-color-history', JSON.stringify(next))
+      return next
+    })
+  }
+
   // Smooth GSAP material color transitions
   const applyColor = (hex: string) => {
     setColor(hex)
+    pushColorHistory(hex)
     const target = new THREE.Color(hex)
-    for (const mat of activeMaterials()) {
+    for (const mat of targetMaterials()) {
       if (!('color' in mat)) continue
       const colorObj = (mat as unknown as { color: THREE.Color }).color
       gsap.to(colorObj, {
@@ -212,11 +353,13 @@ export function StudioMock({ onSaveRequest }: { onSaveRequest?: () => void } = {
 
   const pickSwatch = (i: number) => applyColor(SWATCHES[i])
 
-  // Finish presets tween PBR properties (skipped for unlit materials)
+  // Finish presets tween PBR properties (skipped for unlit materials;
+  // CUSTOM leaves values to the surface sliders)
   const pickFinish = (f: Finish) => {
     setFinish(f)
+    if (f === 'CUSTOM') return
     const props = FINISH_PROPS[f]
-    for (const mat of activeMaterials()) {
+    for (const mat of targetMaterials()) {
       if (!('roughness' in mat)) continue
       gsap.to(mat, {
         roughness: props.roughness,
@@ -244,7 +387,7 @@ export function StudioMock({ onSaveRequest }: { onSaveRequest?: () => void } = {
     setSurface(patch)
     const next = { ...useConfigStore.getState().surface, ...patch }
     const emissive = new THREE.Color(next.emissive)
-    for (const mat of activeMaterials()) {
+    for (const mat of targetMaterials()) {
       const m = mat as unknown as Record<string, unknown>
       if ('roughness' in m) gsap.to(m, { roughness: next.roughness, duration: 0.4 })
       if ('metalness' in m) gsap.to(m, { metalness: next.metalness, duration: 0.4 })
@@ -283,6 +426,97 @@ export function StudioMock({ onSaveRequest }: { onSaveRequest?: () => void } = {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [component, slots])
+
+  /* ---------- Scene hierarchy: select / hide / transform ---------- */
+
+  const selectNode = (node: SceneNode) => {
+    setSelectedNode(node)
+    const obj = nodeMap.get(node.id)
+    if (!obj) return
+    // Focus the orbit target on the selected component
+    const world = new THREE.Vector3()
+    obj.getWorldPosition(world)
+    setFocusTarget(world)
+    gsap.fromTo(
+      obj.scale,
+      { x: obj.scale.x * 0.9, y: obj.scale.y * 0.9, z: obj.scale.z * 0.9 },
+      { x: obj.scale.x, y: obj.scale.y, z: obj.scale.z, duration: 0.25, ease: 'power2.out' },
+    )
+    // Mesh nodes also select their material slot in the COMPONENTS list
+    if (node.slotId) {
+      const idx = slots.findIndex((s) => s.id === node.slotId)
+      if (idx >= 0 && idx !== component) setComponent(idx)
+    }
+  }
+
+  const toggleNodeVisible = (node: SceneNode) => {
+    const obj = nodeMap.get(node.id)
+    if (!obj) return
+    const next = new Set(hiddenNodes)
+    const visible = next.has(node.id) ? true : false
+    if (visible) next.delete(node.id)
+    else next.add(node.id)
+    setHiddenNodes(next)
+    obj.visible = visible
+  }
+
+  /** Current transform for the selected node (store override or live). */
+  const selectedTransform = (): NodeTransform | null => {
+    if (!selectedNode) return null
+    const obj = nodeMap.get(selectedNode.id)
+    if (!obj) return null
+    return useConfigStore.getState().nodeTransforms[selectedNode.name] ?? nodeTransformOf(obj)
+  }
+
+  const editTransform = (
+    axis: 'position' | 'rotation' | 'scale',
+    i: number,
+    value: number,
+  ) => {
+    if (!selectedNode) return
+    const obj = nodeMap.get(selectedNode.id)
+    if (!obj) return
+    const t = selectedTransform()
+    if (!t) return
+    const next: NodeTransform = {
+      position: [...t.position],
+      rotation: [...t.rotation],
+      scale: [...t.scale],
+    }
+    next[axis][i] = value
+    // Protect against invalid transforms: sane scale/rotation ranges
+    next.scale = next.scale.map((v) => Math.min(10, Math.max(0.01, v))) as NodeTransform['scale']
+    next.rotation = next.rotation.map((v) =>
+      Math.min(360, Math.max(-360, v)),
+    ) as NodeTransform['rotation']
+    setNodeTransform(selectedNode.name, next)
+    applyNodeTransform(obj, next)
+  }
+
+  const resetNodeTransform = () => {
+    if (!selectedNode) return
+    const obj = nodeMap.get(selectedNode.id)
+    setNodeTransform(selectedNode.name, null)
+    if (obj) {
+      obj.position.set(0, 0, 0)
+      obj.rotation.set(0, 0, 0)
+      obj.scale.set(1, 1, 1)
+    }
+    setSelectedNode(null)
+  }
+
+  /** Reset active slot color to the model's original material color. */
+  const resetSlotColor = () => {
+    if (modelUrl && slots.length > 0) {
+      const slot = slots[component]
+      const mats = slot ? registryRef.current.get(slot.id) : undefined
+      const orig = mats?.[0] as { userData?: { origColor?: THREE.Color } } | undefined
+      const c = orig?.userData?.origColor
+      if (c) applyColor(`#${c.getHexString()}`)
+      return
+    }
+    applyColor(initialColor)
+  }
 
   // PNG export — capture the viewport canvas
   const exportPng = () => {
@@ -441,6 +675,7 @@ export function StudioMock({ onSaveRequest }: { onSaveRequest?: () => void } = {
   const labels = modelUrl && slots.length > 0 ? slots.map((s) => s.label) : FALLBACK_COMPONENTS
   const activeSwatch = SWATCHES.indexOf(color)
   const activeLabel = labels[Math.min(component, labels.length - 1)]
+  const selT = selectedTransform()
 
   return (
     <section className="studio" id="studio">
@@ -457,9 +692,17 @@ export function StudioMock({ onSaveRequest }: { onSaveRequest?: () => void } = {
         <div className="mock" ref={mockRef}>
           <div className="mock-bar">
             <span className="mono">VEXORA / {modelUrl ? 'CUSTOM MODEL' : 'RUNNER-001'}</span>
-            <span className="mono mock-bar-right">SAVED · JSON</span>
+            <span className="mono mock-bar-right">
+              <button
+                className="cam-btn mono mobile-panels-btn"
+                onClick={() => setMobilePanels((v) => !v)}
+              >
+                {mobilePanels ? 'HIDE PANELS' : 'PANELS'}
+              </button>
+              SAVED · JSON
+            </span>
           </div>
-          <div className="mock-body">
+          <div className={`mock-body ${mobilePanels ? 'panels-open' : ''}`}>
             <aside className="mock-panel mock-left">
               <p className="panel-label mono">COMPONENTS</p>
               {labels.map((c, i) => (
@@ -471,6 +714,18 @@ export function StudioMock({ onSaveRequest }: { onSaveRequest?: () => void } = {
                   {c}
                 </button>
               ))}
+              {nodes.length > 0 && (
+                <>
+                  <p className="panel-label mono">HIERARCHY</p>
+                  <Hierarchy
+                    nodes={nodes}
+                    hidden={hiddenNodes}
+                    selectedId={selectedNode?.id ?? null}
+                    onSelect={selectNode}
+                    onToggleVisible={toggleNodeVisible}
+                  />
+                </>
+              )}
               {stats && (
                 <div className="model-stats mono">
                   <p className="panel-label mono">MODEL INFO</p>
@@ -498,49 +753,65 @@ export function StudioMock({ onSaveRequest }: { onSaveRequest?: () => void } = {
                 if (f) void loadModelFile(f)
               }}
             >
-              <Canvas
-                camera={{ position: [5.5, 4, 6.5], fov: 40 }}
-                // preserveDrawingBuffer lets the editor capture thumbnails
-                gl={{ preserveDrawingBuffer: true }}
-              >
-                <color attach="background" args={[ENV_BG[env]]} />
-                {env === 'MIDNIGHT' && (
-                  <fog attach="fog" args={['#0c0e0c', 14, 26]} />
-                )}
-                <LightRig preset={lighting} />
-                <Suspense fallback={null}>
-                  {modelUrl ? (
-                    <ModelLoader
-                      url={modelUrl}
-                      onReady={onModelReady}
-                      groupRef={groupRef}
+              {webglOk ? (
+                <ErrorBoundary>
+                  <Canvas
+                    camera={{ position: [5.5, 4, 6.5], fov: 40 }}
+                    // preserveDrawingBuffer lets the editor capture thumbnails
+                    gl={{ preserveDrawingBuffer: true }}
+                    dpr={QUALITY_DPR[quality]}
+                  >
+                    <color attach="background" args={[ENV_BG[envPreset as EnvPreset] ?? ENV_BG.CARBON]} />
+                    {envPreset === 'MIDNIGHT' && (
+                      <fog attach="fog" args={['#0c0e0c', 14, 26]} />
+                    )}
+                    <LightRig preset={lighting} tune={lightTune} />
+                    <FocusControls target={focusTarget} />
+                    <Suspense fallback={null}>
+                      {modelUrl ? (
+                        <ModelLoader
+                          url={modelUrl}
+                          onReady={onModelReady}
+                          groupRef={groupRef}
+                        />
+                      ) : (
+                        <Scene
+                          groupRef={groupRef}
+                          bodyMatRef={bodyMat}
+                          bodyColor={initialColor}
+                        />
+                      )}
+                    </Suspense>
+                    {modelUrl && showShadows && (
+                      <ContactShadows
+                        position={[0, -1.42, 0]}
+                        opacity={0.5}
+                        scale={7}
+                        blur={2.5}
+                        far={3}
+                        color="#111311"
+                      />
+                    )}
+                    <CameraRig view={view} />
+                    <OrbitControls
+                      makeDefault
+                      enablePan={false}
+                      autoRotate={autoRotate}
+                      autoRotateSpeed={0.8}
                     />
-                  ) : (
-                    <Scene
-                      groupRef={groupRef}
-                      bodyMatRef={bodyMat}
-                      bodyColor={initialColor}
-                    />
-                  )}
-                </Suspense>
-                {modelUrl && showShadows && (
-                  <ContactShadows
-                    position={[0, -1.42, 0]}
-                    opacity={0.5}
-                    scale={7}
-                    blur={2.5}
-                    far={3}
-                    color="#111311"
-                  />
-                )}
-                <CameraRig view={view} />
-                <OrbitControls
-                  makeDefault
-                  enablePan={false}
-                  autoRotate={autoRotate}
-                  autoRotateSpeed={0.8}
-                />
-              </Canvas>
+                  </Canvas>
+                </ErrorBoundary>
+              ) : (
+                <div className="webgl-fallback">
+                  <span className="mono">WEBGL UNAVAILABLE</span>
+                  <p>
+                    This device or browser can't run the 3D viewport. Try a
+                    recent Chrome, Edge, or Firefox with hardware acceleration
+                    enabled.
+                  </p>
+                </div>
+              )}
+              <LoadProgress />
               <span className="viewport-tag tag-tl mono">
                 {modelUrl ? 'MODEL / GLB' : 'PRODUCT / RUNNER-001'}
               </span>
@@ -573,6 +844,71 @@ export function StudioMock({ onSaveRequest }: { onSaveRequest?: () => void } = {
                     aria-label="custom color"
                   />
                 </label>
+              </div>
+              <div className="color-extras">
+                <label className="slider-row">
+                  <span className="mono">HEX</span>
+                  <input
+                    type="text"
+                    className="hex-input mono"
+                    defaultValue={color}
+                    maxLength={7}
+                    onBlur={(e) => {
+                      const v = e.target.value.trim()
+                      if (/^#[0-9a-fA-F]{6}$/.test(v)) applyColor(v)
+                      else e.target.value = color
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+                    }}
+                  />
+                </label>
+                <div className="rgb-row mono">
+                  {(['r', 'g', 'b'] as const).map((ch) => {
+                    const v = Math.round(parseInt(color.slice(1), 16) / (ch === 'r' ? 65536 : ch === 'g' ? 256 : 1) % 256)
+                    return (
+                      <label key={ch} className="rgb-cell">
+                        <span>{ch.toUpperCase()}</span>
+                        <input
+                          type="number" min={0} max={255}
+                          defaultValue={v}
+                          onBlur={(e) => {
+                            const n = Math.min(255, Math.max(0, +e.target.value || 0))
+                            const cur = new THREE.Color(color)
+                            const rgb = { r: Math.round(cur.r * 255), g: Math.round(cur.g * 255), b: Math.round(cur.b * 255) }
+                            rgb[ch] = n
+                            const hex = `#${((rgb.r << 16) | (rgb.g << 8) | rgb.b).toString(16).padStart(6, '0')}`
+                            applyColor(hex)
+                          }}
+                        />
+                      </label>
+                    )
+                  })}
+                </div>
+                {colorHistory.length > 0 && (
+                  <div className="color-history">
+                    {colorHistory.map((h) => (
+                      <button
+                        key={h}
+                        className="swatch"
+                        style={{ background: h }}
+                        onClick={() => applyColor(h)}
+                        aria-label={`recent color ${h}`}
+                      />
+                    ))}
+                  </div>
+                )}
+                <label className="apply-all mono">
+                  <input
+                    type="checkbox"
+                    checked={applyAll}
+                    onChange={(e) => setApplyAll(e.target.checked)}
+                  />
+                  APPLY TO ALL PARTS
+                </label>
+                <button className="panel-item mono" onClick={resetSlotColor}>
+                  RESET COLOR
+                </button>
               </div>
               <p className="panel-label mono">FINISH</p>
               <div className="finishes">
@@ -623,6 +959,33 @@ export function StudioMock({ onSaveRequest }: { onSaveRequest?: () => void } = {
                 </label>
               </div>
 
+              {selectedNode && selT && (
+                <>
+                  <p className="panel-label mono">TRANSFORM / {selectedNode.name.toUpperCase()}</p>
+                  <div className="transform-grid">
+                    {(['position', 'rotation', 'scale'] as const).map((axis) => (
+                      <div key={axis} className="transform-axis mono">
+                        <span>{axis === 'position' ? 'POS' : axis === 'rotation' ? 'ROT°' : 'SCL'}</span>
+                        {selT[axis].map((v, i) => (
+                          <input
+                            key={i}
+                            type="number"
+                            step={axis === 'rotation' ? 1 : 0.05}
+                            value={v}
+                            onChange={(e) =>
+                              editTransform(axis, i, +e.target.value || 0)
+                            }
+                          />
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+                  <button className="panel-item mono" onClick={resetNodeTransform}>
+                    RESET TRANSFORM
+                  </button>
+                </>
+              )}
+
               <p className="panel-label mono">LIGHTING</p>
               <div className="finishes">
                 {LIGHTING_PRESETS.map((l) => (
@@ -635,30 +998,82 @@ export function StudioMock({ onSaveRequest }: { onSaveRequest?: () => void } = {
                   </button>
                 ))}
               </div>
+              <div className="sliders">
+                <label className="slider-row">
+                  <span className="mono">KEY {Math.round(lightTune.key * 100)}%</span>
+                  <input
+                    type="range" min={0} max={2} step={0.05}
+                    value={lightTune.key}
+                    onChange={(e) => setLightTune({ key: +e.target.value })}
+                  />
+                </label>
+                <label className="slider-row">
+                  <span className="mono">AMBIENT {Math.round(lightTune.ambient * 100)}%</span>
+                  <input
+                    type="range" min={0} max={2} step={0.05}
+                    value={lightTune.ambient}
+                    onChange={(e) => setLightTune({ ambient: +e.target.value })}
+                  />
+                </label>
+                <label className="slider-row">
+                  <span className="mono">KEY COLOR</span>
+                  <input
+                    type="color"
+                    value={lightTune.keyColor}
+                    onChange={(e) => setLightTune({ keyColor: e.target.value })}
+                  />
+                </label>
+                {(['X', 'Y', 'Z'] as const).map((axis, i) => (
+                  <label key={axis} className="slider-row">
+                    <span className="mono">KEY {axis} {lightTune.keyPos[i].toFixed(0)}</span>
+                    <input
+                      type="range" min={-8} max={8} step={0.5}
+                      value={lightTune.keyPos[i]}
+                      onChange={(e) => {
+                        const pos: [number, number, number] = [...lightTune.keyPos]
+                        pos[i] = +e.target.value
+                        setLightTune({ keyPos: pos })
+                      }}
+                    />
+                  </label>
+                ))}
+              </div>
 
               <p className="panel-label mono">ENVIRONMENT</p>
               <div className="finishes">
                 {(Object.keys(ENV_BG) as EnvPreset[]).map((p) => (
                   <button
                     key={p}
-                    onClick={() => setEnv(p)}
-                    className={`panel-item mono ${env === p ? 'active' : ''}`}
+                    onClick={() => setEnvPreset(p)}
+                    className={`panel-item mono ${envPreset === p ? 'active' : ''}`}
                   >
                     {p}
                   </button>
                 ))}
                 <button
-                  onClick={() => setShowShadows((v) => !v)}
+                  onClick={() => setShowShadows(!showShadows)}
                   className={`panel-item mono ${showShadows ? 'active' : ''}`}
                 >
                   SHADOWS {showShadows ? 'ON' : 'OFF'}
                 </button>
                 <button
-                  onClick={() => setAutoRotate((v) => !v)}
+                  onClick={() => setAutoRotate(!autoRotate)}
                   className={`panel-item mono ${autoRotate ? 'active' : ''}`}
                 >
                   ROTATE {autoRotate ? 'ON' : 'OFF'}
                 </button>
+              </div>
+              <p className="panel-label mono">QUALITY</p>
+              <div className="finishes">
+                {(['LOW', 'BALANCED', 'HIGH'] as Quality[]).map((q) => (
+                  <button
+                    key={q}
+                    onClick={() => setQuality(q)}
+                    className={`panel-item mono ${quality === q ? 'active' : ''}`}
+                  >
+                    {q}
+                  </button>
+                ))}
               </div>
             </aside>
           </div>
