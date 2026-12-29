@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../hooks/useAuth'
+import { useConfigStore } from '../../store/configStore'
 
 const NAV = [
   { to: '/studio', label: 'OVERVIEW', end: true },
@@ -15,6 +16,17 @@ export function StudioLayout() {
   const { user, signOut } = useAuth()
   const navigate = useNavigate()
   const [menuOpen, setMenuOpen] = useState(false)
+
+  // Sign-out must clear application-level private state: persisted
+  // configurator data and any live blob: model URLs.
+  const handleSignOut = () => {
+    const s = useConfigStore.getState()
+    if (s.modelUrl?.startsWith('blob:')) URL.revokeObjectURL(s.modelUrl)
+    localStorage.removeItem('vexora-config')
+    setMenuOpen(false)
+    signOut()
+    navigate('/')
+  }
 
   const meta = (user?.user_metadata ?? {}) as Record<string, string | undefined>
   const avatar = meta.avatar_url ?? meta.picture
@@ -99,7 +111,7 @@ export function StudioLayout() {
                   </button>
                   <button
                     className="danger"
-                    onClick={() => { setMenuOpen(false); signOut() }}
+                    onClick={handleSignOut}
                   >
                     Sign out
                   </button>

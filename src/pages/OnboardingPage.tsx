@@ -19,7 +19,7 @@ export function OnboardingPage() {
     gsapIntro()
   }, [])
 
-  const gsapIntro = () => {
+  function gsapIntro() {
     // simple fade-up without importing gsap context here
     const els = document.querySelectorAll('.onboard-card > *')
     els.forEach((el, i) => {

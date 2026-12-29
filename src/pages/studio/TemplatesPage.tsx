@@ -29,7 +29,7 @@ export function TemplatesPage() {
   const navigate = useNavigate()
   const [busy, setBusy] = useState('')
 
-  const useTemplate = async (t: (typeof TEMPLATES)[number]) => {
+  const applyTemplate = async (t: (typeof TEMPLATES)[number]) => {
     if (!user) return
     setBusy(t.id)
     try {
@@ -66,7 +66,7 @@ export function TemplatesPage() {
               <button
                 className="mini-btn primary"
                 disabled={busy === t.id}
-                onClick={() => useTemplate(t)}
+                onClick={() => applyTemplate(t)}
               >
                 {busy === t.id ? 'CREATING…' : 'USE TEMPLATE'}
               </button>

@@ -23,12 +23,15 @@ import {
   listConfigFiles,
   downloadConfig,
 } from '../lib/supabase'
+import { parseConfig } from '../lib/configSchema'
 
 const FALLBACK_COMPONENTS = ['MF_UPPER', 'MF_SOLE', 'MF_LACES', 'MF_TONGUE', 'MF_LOGO']
 const SWATCHES = ['#111311', '#F5F5F0', '#A5D66F', '#898D88', '#B4552D']
 const FINISHES: Finish[] = ['MATTE', 'SATIN', 'GLOSS']
 const CAMERAS: CameraView[] = ['FRONT', 'SIDE', 'TOP', '¾ VIEW']
 const SAMPLE_MODEL = '/models/boom-box.glb'
+const MAX_MODEL_BYTES = 50 * 1024 * 1024 // 50 MB — GLB/GLTF upload limit
+const MAX_CONFIG_BYTES = 1024 * 1024 // 1 MB — JSON config limit
 
 const CAM_POSITIONS: Record<CameraView, [number, number, number]> = {
   FRONT: [0, 0.6, 8],
@@ -168,9 +171,24 @@ export function StudioMock() {
     )
   }
 
-  // GLB loading: sample model or user file (drag & drop / file picker)
-  const loadModelFile = (file: File) => {
+  // GLB loading: sample model or user file (drag & drop / file picker).
+  // Uploaded files are untrusted — validate size and magic bytes, never
+  // trust the extension alone.
+  const loadModelFile = async (file: File) => {
     if (!/\.(glb|gltf)$/i.test(file.name)) return
+    if (file.size === 0 || file.size > MAX_MODEL_BYTES) {
+      setCloudMsg('MODEL MUST BE 1B–50MB')
+      return
+    }
+    const isGlb = /\.glb$/i.test(file.name)
+    const head = new Uint8Array(await file.slice(0, 4).arrayBuffer())
+    // GLB binary header magic: 'glTF' = 0x67 0x6C 0x54 0x46
+    const glbMagic =
+      head[0] === 0x67 && head[1] === 0x6c && head[2] === 0x54 && head[3] === 0x46
+    if (isGlb !== glbMagic) {
+      setCloudMsg('INVALID MODEL — EXPECTED GLB/GLTF')
+      return
+    }
     const current = useConfigStore.getState().modelUrl
     if (current?.startsWith('blob:')) URL.revokeObjectURL(current)
     setModelUrl(URL.createObjectURL(file))
@@ -182,18 +200,23 @@ export function StudioMock() {
     setModelUrl(SAMPLE_MODEL)
   }
 
-  // JSON config import
+  // JSON config import — schema-validated before touching the store
   const onImport = async (file: File) => {
     try {
-      const cfg = JSON.parse(await file.text())
+      if (file.size > MAX_CONFIG_BYTES) {
+        setCloudMsg('CONFIG TOO LARGE')
+        return
+      }
+      const cfg = parseConfig(JSON.parse(await file.text()))
       loadConfig({
-        component: typeof cfg.component === 'number' ? cfg.component : undefined,
-        color: typeof cfg.color === 'string' ? cfg.color : undefined,
-        finish: FINISHES.includes(cfg.finish) ? cfg.finish : undefined,
-        view: CAMERAS.includes(cfg.view) ? cfg.view : undefined,
+        component: cfg.component,
+        color: cfg.color,
+        finish: cfg.finish,
+        view: cfg.view,
       })
+      setCloudMsg('IMPORTED')
     } catch {
-      /* invalid JSON — ignore */
+      setCloudMsg('INVALID CONFIG FILE')
     }
   }
 
@@ -231,12 +254,12 @@ export function StudioMock() {
         setCloudMsg('NO SAVED CONFIGS')
         return
       }
-      const cfg = await downloadConfig(`${user.id}/${files[0].name}`)
+      const cfg = parseConfig(await downloadConfig(`${user.id}/${files[0].name}`))
       loadConfig({
-        component: typeof cfg.component === 'number' ? cfg.component : undefined,
-        color: typeof cfg.color === 'string' ? cfg.color : undefined,
-        finish: FINISHES.includes(cfg.finish as Finish) ? (cfg.finish as Finish) : undefined,
-        view: CAMERAS.includes(cfg.view as CameraView) ? (cfg.view as CameraView) : undefined,
+        component: cfg.component,
+        color: cfg.color,
+        finish: cfg.finish,
+        view: cfg.view,
       })
       // Only bundled model paths survive a session — blob: URLs cannot
       if (cfg.modelUrl?.startsWith('/')) setModelUrl(cfg.modelUrl)
@@ -326,7 +349,7 @@ export function StudioMock() {
                 e.preventDefault()
                 setDragging(false)
                 const f = e.dataTransfer.files?.[0]
-                if (f) loadModelFile(f)
+                if (f) void loadModelFile(f)
               }}
             >
               <Canvas camera={{ position: [5.5, 4, 6.5], fov: 40 }}>
@@ -458,7 +481,7 @@ export function StudioMock() {
                 hidden
                 onChange={(e) => {
                   const f = e.target.files?.[0]
-                  if (f) loadModelFile(f)
+                  if (f) void loadModelFile(f)
                   e.target.value = ''
                 }}
               />
