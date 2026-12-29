@@ -67,6 +67,15 @@ import {
 const FALLBACK_COMPONENTS = ['MF_UPPER', 'MF_SOLE', 'MF_LACES', 'MF_TONGUE', 'MF_LOGO']
 const SWATCHES = ['#111311', '#F5F5F0', '#A5D66F', '#898D88', '#B4552D']
 const FINISHES: Finish[] = ['MATTE', 'SATIN', 'GLOSS', 'METALLIC', 'CUSTOM']
+
+/** CSS gradient chips previewing each finish before it's applied. */
+const FINISH_CHIP: Record<Finish, string> = {
+  MATTE: 'linear-gradient(135deg,#9a9a9a 0%,#5f5f5f 100%)',
+  SATIN: 'linear-gradient(135deg,#c9c9c9 0%,#8a8a8a 55%,#b0b0b0 100%)',
+  GLOSS: 'radial-gradient(circle at 32% 28%,#ffffff 0%,#d8d8d8 28%,#6a6a6a 78%)',
+  METALLIC: 'linear-gradient(135deg,#f2f2f2 0%,#8f8f8f 30%,#e6e6e6 52%,#5c5c5c 100%)',
+  CUSTOM: 'linear-gradient(135deg,#c8ec9a 0%,#7fae4e 100%)',
+}
 const CAMERAS: CameraView[] = [
   'FRONT',
   'BACK',
@@ -266,7 +275,7 @@ const QUALITY_DPR: Record<Quality, [number, number]> = {
 
 type PanelState = { pl: number; pr: number; lc: boolean; rc: boolean }
 const PANEL_KEY = 'vexora-workshop-panels'
-const PANEL_DEFAULTS: PanelState = { pl: 200, pr: 220, lc: false, rc: false }
+const PANEL_DEFAULTS: PanelState = { pl: 230, pr: 240, lc: false, rc: false }
 
 function loadPanelState(): PanelState {
   try {
@@ -393,13 +402,49 @@ interface CameraApi {
     position: [number, number, number],
     target: [number, number, number],
   ) => void
+  /** Smoothly frame every mesh in the scene from the current view direction. */
+  frameAll: () => void
 }
 
 function CameraBridge({ api }: { api: { current: CameraApi | null } }) {
   const camera = useThree((s) => s.camera)
   const controls = useThree((s) => s.controls) as OrbitControlsImpl | null
+  const scene = useThree((s) => s.scene)
   useEffect(() => {
     api.current = {
+      frameAll: () => {
+        const box = new THREE.Box3()
+        scene.traverse((o) => {
+          const m = o as THREE.Mesh
+          if (m.isMesh && m.geometry) box.expandByObject(o)
+        })
+        if (box.isEmpty()) return
+        const center = box.getCenter(new THREE.Vector3())
+        const size = box.getSize(new THREE.Vector3())
+        const maxDim = Math.max(size.x, size.y, size.z) || 1
+        // Perspective fit: distance so the largest dimension fills ~70% of view
+        const dist = (maxDim / (2 * Math.tan(((camera as THREE.PerspectiveCamera).fov * Math.PI) / 360))) * 1.35
+        const dir = camera.position.clone().sub(controls?.target ?? new THREE.Vector3()).normalize()
+        if (dir.lengthSq() < 0.01) dir.set(1, 0.6, 1).normalize()
+        const dest = center.clone().add(dir.multiplyScalar(dist))
+        gsap.to(camera.position, {
+          x: dest.x,
+          y: dest.y,
+          z: dest.z,
+          duration: 1.1,
+          ease: 'power3.inOut',
+        })
+        if (controls) {
+          gsap.to(controls.target, {
+            x: center.x,
+            y: center.y,
+            z: center.z,
+            duration: 1.1,
+            ease: 'power3.inOut',
+            onUpdate: () => controls.update(),
+          })
+        }
+      },
       getPose: () => ({
         position: [camera.position.x, camera.position.y, camera.position.z],
         target: controls
@@ -429,7 +474,7 @@ function CameraBridge({ api }: { api: { current: CameraApi | null } }) {
     return () => {
       api.current = null
     }
-  }, [camera, controls, api])
+  }, [camera, controls, scene, api])
   return null
 }
 
@@ -714,6 +759,49 @@ function AnimDriver({
   return null
 }
 
+/** Highlights the selected node's materials with a lime emissive so the
+ *  active object reads clearly in the viewport. Restores on deselect. */
+function SelectionHighlight({ object }: { object: Object3D | null }) {
+  const saved = useRef(
+    new Map<Material, { emissive: THREE.Color; intensity: number }>(),
+  )
+  useEffect(() => {
+    for (const [m, o] of saved.current) {
+      const sm = m as THREE.MeshStandardMaterial
+      sm.emissive.copy(o.emissive)
+      sm.emissiveIntensity = o.intensity
+    }
+    saved.current.clear()
+    if (!object) return
+    object.traverse((o) => {
+      const mesh = o as THREE.Mesh
+      if (!mesh.isMesh) return
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+      for (const m of mats) {
+        const sm = m as THREE.MeshStandardMaterial
+        if (!sm.emissive) continue
+        if (!saved.current.has(sm)) {
+          saved.current.set(sm, {
+            emissive: sm.emissive.clone(),
+            intensity: sm.emissiveIntensity,
+          })
+        }
+        sm.emissive.set('#a5d66f')
+        sm.emissiveIntensity = Math.max(sm.emissiveIntensity, 0.4)
+      }
+    })
+    return () => {
+      for (const [m, o] of saved.current) {
+        const sm = m as THREE.MeshStandardMaterial
+        sm.emissive.copy(o.emissive)
+        sm.emissiveIntensity = o.intensity
+      }
+      saved.current.clear()
+    }
+  }, [object])
+  return null
+}
+
 /** Writes a live FPS readout into a DOM node outside the Canvas. */
 function FpsProbe({ target }: { target: RefObject<HTMLElement | null> }) {
   const frames = useRef(0)
@@ -967,6 +1055,9 @@ export function StudioMock({
   // Callbacks must be referentially stable per model key — ModelLoader's
   // effect depends on `onReady`, so a fresh closure each render would loop.
   const readyCache = useRef(new Map<string, (info: ModelInfo) => void>())
+  // Auto-frame once per primary model so new loads are never tiny/off-center
+  const didFrameRef = useRef(false)
+
   const onModelReady = useCallback(
     (key: string) => {
       let cb = readyCache.current.get(key)
@@ -974,6 +1065,13 @@ export function StudioMock({
         cb = (info: ModelInfo) => {
           infosRef.current.set(key, info)
           mergeScene()
+          if (key === 'primary' && !didFrameRef.current) {
+            didFrameRef.current = true
+            // Wait two frames so the loaded meshes exist in the scene graph
+            requestAnimationFrame(() =>
+              requestAnimationFrame(() => camApi.current?.frameAll()),
+            )
+          }
           // Persisted node transforms + visibility are re-applied by the
           // sync effect keyed on nodeTransforms/hiddenNodes.
         }
@@ -1011,6 +1109,7 @@ export function StudioMock({
   // Primary model swap → drop its stale load info before the new one arrives
   useEffect(() => {
     infosRef.current.delete('primary')
+    didFrameRef.current = false
     mergeScene()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [modelUrl])
@@ -2034,6 +2133,7 @@ export function StudioMock({
         keywords: 'view angle preset',
         run: () => setView(c),
       })),
+      { id: 'frame', label: 'Frame model in view', keywords: 'center zoom fit camera', run: () => camApi.current?.frameAll() },
       { id: 'undo', label: 'Undo', hint: 'CTRL+Z', run: undo },
       { id: 'redo', label: 'Redo', hint: 'CTRL+Y', run: redo },
       { id: 'reset', label: 'Reset scene', run: reset },
@@ -2345,11 +2445,14 @@ export function StudioMock({
                     <AnimDriver nodeMapRef={nodeMapRef} keysRef={keysRef} anim={animRef} />
                     <RenderBridge api={renderApi} />
                     {!readOnly && (
-                      <SceneGizmo
-                        object={gizmoObject}
-                        mode={gizmoMode}
-                        onDragEnd={commitGizmo}
-                      />
+                      <>
+                        <SceneGizmo
+                          object={gizmoObject}
+                          mode={gizmoMode}
+                          onDragEnd={commitGizmo}
+                        />
+                        <SelectionHighlight object={gizmoObject} />
+                      </>
                     )}
                     <OrbitControls
                       makeDefault
@@ -2468,7 +2571,8 @@ export function StudioMock({
               {!selectedNode && nodes.length > 0 && (
                 <p className="mono preset-empty">SELECT A NODE TO MOVE / ROTATE / SCALE</p>
               )}
-              <p className="panel-label mono">COLOR / MATERIAL</p>
+              <details className="mat-sec" open>
+              <summary className="panel-label mono mat-sum">BASE COLOR</summary>
               <div className="swatches">
                 {SWATCHES.map((c, i) => (
                   <button
@@ -2557,20 +2661,29 @@ export function StudioMock({
                   RESET COLOR
                 </button>
               </div>
-              <p className="panel-label mono">FINISH</p>
+              </details>
+
+              <details className="mat-sec" open>
+              <summary className="panel-label mono mat-sum">FINISH</summary>
               <div className="finishes">
                 {FINISHES.map((f) => (
                   <button
                     key={f}
                     onClick={() => pickFinish(f)}
-                    className={`panel-item mono ${finish === f ? 'active' : ''}`}
+                    className={`panel-item mono finish-item ${finish === f ? 'active' : ''}`}
                   >
+                    <span
+                      className="finish-chip"
+                      style={{ background: FINISH_CHIP[f] }}
+                    />
                     {f}
                   </button>
                 ))}
               </div>
+              </details>
 
-              <p className="panel-label mono">SURFACE</p>
+              <details className="mat-sec" open>
+              <summary className="panel-label mono mat-sum">SURFACE</summary>
               <div className="sliders">
                 <label className="slider-row">
                   <span className="mono">ROUGH {surface.roughness.toFixed(2)}</span>
@@ -2605,8 +2718,14 @@ export function StudioMock({
                   />
                 </label>
               </div>
+              </details>
 
-              {modelUrl && slots.length > 0 && (() => {
+              {modelUrl && slots.length > 0 && (
+              <details className="mat-sec" open>
+              <summary className="panel-label mono mat-sum">
+                TEXTURES / {activeLabel}
+              </summary>
+              {(() => {
                 const slotId = slots[component]?.id
                 const assign = slotId ? slotTextures[slotId] : undefined
                 const acgId = assign?.map?.startsWith('acg:')
@@ -2614,9 +2733,6 @@ export function StudioMock({
                   : null
                 return (
                   <>
-                    <p className="panel-label mono">
-                      TEXTURES / {activeLabel}
-                    </p>
                     {acgId ? (
                       <div className="tex-rows">
                         <div className="tex-row tex-acg">
@@ -2715,6 +2831,8 @@ export function StudioMock({
                   </>
                 )
               })()}
+              </details>
+              )}
 
               <p className="panel-label mono">LIGHTING</p>
               <div className="finishes">
@@ -2963,7 +3081,15 @@ export function StudioMock({
                 {c}
               </button>
             ))}
+            <button
+              className="cam-btn mono"
+              onClick={() => camApi.current?.frameAll()}
+              title="Frame whole model in view"
+            >
+              FRAME
+            </button>
             <span className="mock-tools">
+              <span className="tb-group">
               <button className="cam-btn mono" onClick={undo} title="Undo (Ctrl+Z)">
                 UNDO
               </button>
@@ -2973,6 +3099,9 @@ export function StudioMock({
               <button className="cam-btn mono" onClick={reset}>
                 RESET
               </button>
+              </span>
+              <i className="tb-sep" />
+              <span className="tb-group">
               <button className="cam-btn mono" onClick={loadSample}>
                 SAMPLE
               </button>
@@ -2994,6 +3123,20 @@ export function StudioMock({
                   + MODEL
                 </button>
               )}
+              </span>
+              <i className="tb-sep" />
+              {!readOnly && (
+                <span className="tb-group">
+                  <button className="cam-btn mono" onClick={() => setLibOpen('tex')}>
+                    TEXTURES
+                  </button>
+                  <button className="cam-btn mono" onClick={() => setLibOpen('hdri')}>
+                    HDRI
+                  </button>
+                </span>
+              )}
+              {!readOnly && <i className="tb-sep" />}
+              <span className="tb-group">
               <button className="cam-btn mono" onClick={exportConfig}>
                 EXPORT JSON
               </button>
@@ -3016,12 +3159,6 @@ export function StudioMock({
                     title="Toggle hi-res scale"
                   >
                     {renderScale === 2 ? '2×' : '4×'}⇄
-                  </button>
-                  <button className="cam-btn mono" onClick={() => setLibOpen('tex')}>
-                    TEXTURES
-                  </button>
-                  <button className="cam-btn mono" onClick={() => setLibOpen('hdri')}>
-                    HDRI
                   </button>
                   <button className="cam-btn mono" onClick={() => setViewsOpen(true)}>
                     VIEWS
@@ -3050,6 +3187,9 @@ export function StudioMock({
                   )}
                 </>
               )}
+              </span>
+              <i className="tb-sep" />
+              <span className="tb-group">
               <button className="cam-btn mono accent" onClick={saveCloud}>
                 CLOUD SAVE
               </button>
@@ -3063,6 +3203,7 @@ export function StudioMock({
               >
                 IMPORT
               </button>
+              </span>
               <input
                 ref={modelFileRef}
                 type="file"
