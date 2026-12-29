@@ -132,7 +132,12 @@ async function hydrateStore(p: Project) {
       () => null,
     )
     store.setModelUrl(signed)
-  } else if (url && url.startsWith('/') && !url.startsWith('blob:')) {
+  } else if (
+    url &&
+    ((url.startsWith('/') && !url.startsWith('blob:')) ||
+      url.startsWith('https://raw.githubusercontent.com/KhronosGroup/'))
+  ) {
+    // Bundled paths + free CC0 sample models are publicly fetchable
     store.setModelUrl(url)
   } else {
     store.setModelUrl(null)

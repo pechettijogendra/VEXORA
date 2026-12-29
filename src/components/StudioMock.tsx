@@ -56,6 +56,11 @@ import {
   type AcgAsset,
   type HdriAsset,
 } from '../lib/freeAssets'
+import {
+  listFreeModels,
+  searchFreeModels,
+  type FreeModel,
+} from '../lib/freeModels'
 
 const FALLBACK_COMPONENTS = ['MF_UPPER', 'MF_SOLE', 'MF_LACES', 'MF_TONGUE', 'MF_LOGO']
 const SWATCHES = ['#111311', '#F5F5F0', '#A5D66F', '#898D88', '#B4552D']
@@ -512,6 +517,123 @@ function SpinDriver({
   return null
 }
 
+/* ---------------- Hi-res render + keyframe animation ---------------- */
+
+interface RenderApi {
+  /** Render the scene at `scale`× the current pixel ratio → PNG blob. */
+  render: (scale: number) => Promise<Blob | null>
+}
+
+/** Exposes an offscreen-resolution render to UI outside the Canvas. */
+function RenderBridge({ api }: { api: { current: RenderApi | null } }) {
+  const gl = useThree((s) => s.gl)
+  const scene = useThree((s) => s.scene)
+  const camera = useThree((s) => s.camera)
+  useEffect(() => {
+    api.current = {
+      render: (scale) =>
+        new Promise((resolve) => {
+          const size = new THREE.Vector2()
+          gl.getSize(size)
+          const prevPR = gl.getPixelRatio()
+          gl.setPixelRatio(prevPR * scale)
+          gl.setSize(size.x, size.y, false)
+          gl.render(scene, camera)
+          gl.domElement.toBlob(
+            (b) => {
+              gl.setPixelRatio(prevPR)
+              gl.setSize(size.x, size.y, false)
+              resolve(b)
+            },
+            'image/png',
+          )
+        }),
+    }
+    return () => {
+      api.current = null
+    }
+  }, [gl, scene, camera, api])
+  return null
+}
+
+export interface KeySample {
+  t: number
+  tr: NodeTransform
+}
+
+interface AnimState {
+  t: number
+  duration: number
+  playing: boolean
+}
+
+const lerp = (a: number, b: number, u: number) => a + (b - a) * u
+const DEG = Math.PI / 180
+
+/** Plays back per-node transform keyframes with linear interpolation.
+ *  Holds first/last pose outside the keyed range; loops at duration. */
+function AnimDriver({
+  nodeMapRef,
+  keysRef,
+  anim,
+}: {
+  nodeMapRef: RefObject<NodeRegistry>
+  keysRef: RefObject<Record<string, KeySample[]>>
+  anim: RefObject<AnimState>
+}) {
+  useFrame((_, delta) => {
+    const a = anim.current
+    const keys = keysRef.current
+    const map = nodeMapRef.current
+    if (a.playing) {
+      a.t += delta
+      if (a.t >= a.duration) a.t = a.t % a.duration
+    }
+    const t = a.t
+    for (const [id, kfs] of Object.entries(keys)) {
+      if (kfs.length === 0) continue
+      const obj = map.get(id)
+      if (!obj) continue
+      let lo = kfs[0]
+      let hi = kfs[kfs.length - 1]
+      if (kfs.length > 1) {
+        if (t <= kfs[0].t) {
+          lo = hi = kfs[0]
+        } else if (t >= kfs[kfs.length - 1].t) {
+          lo = hi = kfs[kfs.length - 1]
+        } else {
+          for (let i = 0; i < kfs.length - 1; i++) {
+            if (t >= kfs[i].t && t <= kfs[i + 1].t) {
+              lo = kfs[i]
+              hi = kfs[i + 1]
+              break
+            }
+          }
+        }
+      }
+      const span = hi.t - lo.t
+      const u = span > 0 ? Math.min(1, Math.max(0, (t - lo.t) / span)) : 1
+      const mix = (x: number, y: number) => lerp(x, y, u)
+      obj.position.set(
+        mix(lo.tr.position[0], hi.tr.position[0]),
+        mix(lo.tr.position[1], hi.tr.position[1]),
+        mix(lo.tr.position[2], hi.tr.position[2]),
+      )
+      obj.rotation.set(
+        mix(lo.tr.rotation[0], hi.tr.rotation[0]) * DEG,
+        mix(lo.tr.rotation[1], hi.tr.rotation[1]) * DEG,
+        mix(lo.tr.rotation[2], hi.tr.rotation[2]) * DEG,
+      )
+      obj.scale.set(
+        mix(lo.tr.scale[0], hi.tr.scale[0]),
+        mix(lo.tr.scale[1], hi.tr.scale[1]),
+        mix(lo.tr.scale[2], hi.tr.scale[2]),
+      )
+    }
+  })
+  return null
+}
+
 /** Writes a live FPS readout into a DOM node outside the Canvas. */
 function FpsProbe({ target }: { target: RefObject<HTMLElement | null> }) {
   const frames = useRef(0)
@@ -664,15 +786,19 @@ export function StudioMock({
   const [presetName, setPresetName] = useState('')
   const [variantName, setVariantName] = useState('')
   const [texKind, setTexKind] = useState<TextureKind>('map')
-  const [freeOpen, setFreeOpen] = useState(false)
+  type LibraryTab = 'tex' | 'hdri' | 'models'
+  const [libOpen, setLibOpen] = useState<LibraryTab | null>(null)
   const [acgQuery, setAcgQuery] = useState('')
   const [acgResults, setAcgResults] = useState<AcgAsset[]>([])
   const [acgLoading, setAcgLoading] = useState(false)
   const [acgError, setAcgError] = useState('')
-  const [hdriOpen, setHdriOpen] = useState(false)
   const [hdriQuery, setHdriQuery] = useState('')
   const [hdriResults, setHdriResults] = useState<HdriAsset[]>([])
   const [hdriLoading, setHdriLoading] = useState(false)
+  const [modelCatalog, setModelCatalog] = useState<FreeModel[] | null>(null)
+  const [modelQuery, setModelQuery] = useState('')
+  const [modelLoading, setModelLoading] = useState(false)
+  const [modelError, setModelError] = useState('')
   const texInputRef = useRef<HTMLInputElement>(null)
   const camApi = useRef<CameraApi | null>(null)
   const recRef = useRef<MediaRecorder | null>(null)
@@ -1088,7 +1214,7 @@ export function StudioMock({
   }
 
   const openFree = () => {
-    setFreeOpen(true)
+    setLibOpen('tex')
     if (acgResults.length === 0 && !acgLoading) void searchFree()
   }
 
@@ -1097,7 +1223,7 @@ export function StudioMock({
     if (!slotId) return
     // `acg:<id>` on the color slot expands to the full map set at render
     setSlotTextures(slotId, { map: `acg:${a.id}` })
-    setFreeOpen(false)
+    setLibOpen(null)
     setCloudMsg(`LIBRARY · ${a.name.toUpperCase().slice(0, 30)}`)
   }
 
@@ -1113,14 +1239,53 @@ export function StudioMock({
   }
 
   const openHdri = () => {
-    setHdriOpen(true)
+    setLibOpen('hdri')
     if (hdriResults.length === 0 && !hdriLoading) void searchHdri()
   }
 
   const pickHdri = (h: HdriAsset) => {
     setEnvHdri(h.id)
-    setHdriOpen(false)
+    setLibOpen(null)
     setCloudMsg(`ENV · ${h.name.toUpperCase().slice(0, 30)}`)
+  }
+
+  /* ---------------- Free model catalog (Khronos glTF samples, CC0) ---------------- */
+
+  const openModels = () => {
+    setLibOpen('models')
+    if (modelCatalog === null && !modelLoading) void loadModelCatalog()
+  }
+
+  const loadModelCatalog = async () => {
+    setModelLoading(true)
+    setModelError('')
+    try {
+      setModelCatalog(await listFreeModels())
+    } catch {
+      setModelError('CATALOG UNAVAILABLE')
+      setModelCatalog([])
+    } finally {
+      setModelLoading(false)
+    }
+  }
+
+  const modelResults = useMemo(
+    () => (modelCatalog ? searchFreeModels(modelCatalog, modelQuery) : []),
+    [modelCatalog, modelQuery],
+  )
+
+  const pickFreeModel = (m: FreeModel, asExtra: boolean) => {
+    if (asExtra) {
+      addExtraModel(m.glb, m.name)
+      setLibOpen(null)
+      setCloudMsg(`MODEL ADDED · ${m.name.toUpperCase().slice(0, 28)}`)
+      return
+    }
+    const current = useConfigStore.getState().modelUrl
+    if (current?.startsWith('blob:')) URL.revokeObjectURL(current)
+    setModelUrl(m.glb)
+    setLibOpen(null)
+    setCloudMsg(`MODEL · ${m.name.toUpperCase().slice(0, 28)}`)
   }
 
   const uploadSlotTexture = async (file: File) => {
@@ -1317,53 +1482,6 @@ export function StudioMock({
         })()
       },
     })
-  }
-
-  const toggleTurntable = () => {
-    if (recording) {
-      recRef.current?.stop()
-      return
-    }
-    const canvas = mockRef.current?.querySelector('canvas')
-    if (!canvas || typeof MediaRecorder === 'undefined') {
-      setCloudMsg('RECORDER UNAVAILABLE')
-      return
-    }
-    setAutoRotate(true)
-    const stream = canvas.captureStream(30)
-    const mime = [
-      'video/webm;codecs=vp9',
-      'video/webm;codecs=vp8',
-      'video/webm',
-    ].find((m) => MediaRecorder.isTypeSupported(m))
-    const rec = new MediaRecorder(
-      stream,
-      mime ? { mimeType: mime, videoBitsPerSecond: 8_000_000 } : undefined,
-    )
-    const chunks: Blob[] = []
-    rec.ondataavailable = (e) => {
-      if (e.data.size) chunks.push(e.data)
-    }
-    rec.onstop = () => {
-      const blob = new Blob(chunks, { type: 'video/webm' })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = 'vexora-turntable.webm'
-      a.click()
-      URL.revokeObjectURL(url)
-      stream.getTracks().forEach((t) => t.stop())
-      setRecording(false)
-      setAutoRotate(false)
-      setCloudMsg('TURN TABLE EXPORTED')
-    }
-    rec.start()
-    recRef.current = rec
-    setRecording(true)
-    setCloudMsg('RECORDING 6S…')
-    window.setTimeout(() => {
-      if (rec.state !== 'inactive') rec.stop()
-    }, 6000)
   }
 
   // GLB loading: sample model or user file (drag & drop / file picker).
@@ -1647,6 +1765,181 @@ export function StudioMock({
     return list.slice(0, 6)
   }, [assetBrowser, assetQuery])
 
+  /* ---------------- Hi-res render / recording / keyframe animation ---------------- */
+
+  const renderApi = useRef<RenderApi | null>(null)
+  const [renderScale, setRenderScale] = useState<2 | 4>(4)
+  const [renderingHi, setRenderingHi] = useState(false)
+
+  const exportPngHiRes = async () => {
+    if (renderingHi) return
+    setRenderingHi(true)
+    try {
+      const blob = await renderApi.current?.render(renderScale)
+      if (!blob) {
+        setCloudMsg('RENDER FAILED')
+        return
+      }
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `vexora-render-${renderScale}x.png`
+      a.click()
+      URL.revokeObjectURL(url)
+      setCloudMsg(`RENDER EXPORTED ${renderScale}×`)
+    } finally {
+      setRenderingHi(false)
+    }
+  }
+
+  // Recording is parameterized: turntable (auto-orbit, fixed 6s) or a
+  // custom take (e.g. keyframe animation) of arbitrary length.
+  const recOpts = useRef<{ seconds: number; autoRotate: boolean; restoreAuto: boolean } | null>(null)
+
+  const startRecording = (opts: { seconds: number; autoRotate?: boolean }) => {
+    const canvas = mockRef.current?.querySelector('canvas')
+    if (!canvas || typeof MediaRecorder === 'undefined') {
+      setCloudMsg('RECORDER UNAVAILABLE')
+      return
+    }
+    const restoreAuto = autoRotate
+    if (opts.autoRotate) setAutoRotate(true)
+    const stream = canvas.captureStream(30)
+    const mime = [
+      'video/mp4;codecs=avc1.640028',
+      'video/mp4;codecs=avc1',
+      'video/mp4',
+      'video/webm;codecs=vp9',
+      'video/webm;codecs=vp8',
+      'video/webm',
+    ].find((m) => MediaRecorder.isTypeSupported(m))
+    const isMp4 = !!mime && mime.startsWith('video/mp4')
+    const rec = new MediaRecorder(
+      stream,
+      mime ? { mimeType: mime, videoBitsPerSecond: 12_000_000 } : undefined,
+    )
+    const chunks: Blob[] = []
+    rec.ondataavailable = (e) => {
+      if (e.data.size) chunks.push(e.data)
+    }
+    rec.onstop = () => {
+      const blob = new Blob(chunks, { type: isMp4 ? 'video/mp4' : 'video/webm' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `vexora-${Date.now()}.${isMp4 ? 'mp4' : 'webm'}`
+      a.click()
+      URL.revokeObjectURL(url)
+      stream.getTracks().forEach((t) => t.stop())
+      setRecording(false)
+      if (restoreAuto) setAutoRotate(false)
+      setCloudMsg(isMp4 ? 'MP4 EXPORTED' : 'VIDEO EXPORTED (WEBM)')
+    }
+    rec.start()
+    recRef.current = rec
+    recOpts.current = { seconds: opts.seconds, autoRotate: !!opts.autoRotate, restoreAuto }
+    setRecording(true)
+    setCloudMsg(`RECORDING ${opts.seconds}S…`)
+    window.setTimeout(() => {
+      if (rec.state !== 'inactive') rec.stop()
+    }, opts.seconds * 1000)
+  }
+
+  const toggleTurntable = () => {
+    if (recording) {
+      recRef.current?.stop()
+      return
+    }
+    startRecording({ seconds: 6, autoRotate: true })
+  }
+
+  /** Record the keyframe animation playing for its full duration. */
+  const recordAnimation = () => {
+    if (recording) {
+      recRef.current?.stop()
+      return
+    }
+    if (!animRef.current.playing) toggleAnim()
+    startRecording({ seconds: Math.ceil(animRef.current.duration), autoRotate: false })
+  }
+
+  /* ---------------- Keyframe animation ---------------- */
+
+  const [keyframes, setKeyframes] = useState<Record<string, KeySample[]>>({})
+  const keysRef = useRef<Record<string, KeySample[]>>({})
+  const nodeMapRef = useRef<NodeRegistry>(new Map())
+  const animRef = useRef<AnimState>({ t: 0, duration: 10, playing: false })
+  const [animUi, setAnimUi] = useState({ t: 0, duration: 10, playing: false, keys: 0 })
+  const [animMode, setAnimMode] = useState<'spin' | 'keys'>('spin')
+
+  useEffect(() => {
+    keysRef.current = keyframes
+  }, [keyframes])
+  useEffect(() => {
+    nodeMapRef.current = nodeMap
+  }, [nodeMap])
+
+  // Mirror anim state into React for the timeline UI (~5Hz)
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const a = animRef.current
+      const keys = keysRef.current
+      const count = Object.values(keys).reduce((n, k) => n + k.length, 0)
+      setAnimUi((u) =>
+        u.playing === a.playing &&
+        Math.abs(u.t - a.t) < 0.05 &&
+        u.duration === a.duration &&
+        u.keys === count
+          ? u
+          : { playing: a.playing, t: +a.t.toFixed(1), duration: a.duration, keys: count },
+      )
+    }, 200)
+    return () => window.clearInterval(id)
+  }, [])
+
+  const setAnimDuration = (d: number) => {
+    const a = animRef.current
+    a.duration = Math.min(60, Math.max(1, d))
+    if (a.t > a.duration) a.t = a.duration
+  }
+
+  const toggleAnim = () => {
+    animRef.current.playing = !animRef.current.playing
+  }
+
+  const scrubAnim = (v: number) => {
+    animRef.current.t = v
+  }
+
+  /** Capture the selected node's live transform as a key at the playhead. */
+  const setKey = () => {
+    if (!selectedNode) {
+      setCloudMsg('SELECT A NODE FIRST')
+      return
+    }
+    const obj = nodeMap.get(selectedNode.id)
+    if (!obj) return
+    const t = +animRef.current.t.toFixed(2)
+    setKeyframes((prev) => {
+      const list = [...(prev[selectedNode.id] ?? [])]
+      const i = list.findIndex((k) => Math.abs(k.t - t) < 0.05)
+      const sample: KeySample = { t, tr: nodeTransformOf(obj) }
+      if (i >= 0) list[i] = sample
+      else {
+        list.push(sample)
+        list.sort((a, b) => a.t - b.t)
+      }
+      return { ...prev, [selectedNode.id]: list }
+    })
+    setCloudMsg(`KEY @ ${t.toFixed(1)}S — ${selectedNode.name.toUpperCase()}`)
+  }
+
+  const clearKeys = () => {
+    setKeyframes({})
+    animRef.current.t = 0
+    animRef.current.playing = false
+  }
+
   /** Command palette (Ctrl+K) — every workshop action in one place. */
   const paletteActions = useMemo(() => {
     type Action = { id: string; label: string; hint?: string; run: () => void; keywords?: string }
@@ -1670,8 +1963,9 @@ export function StudioMock({
       { id: 'views', label: 'Saved camera views', keywords: 'camera bookmark', run: () => setViewsOpen(true) },
       { id: 'batch', label: rendering ? 'Batch render (running…)' : 'Batch render all views', keywords: 'png zip renders', run: runBatchRender },
       { id: 'turntable', label: recording ? 'Stop turntable export' : 'Turntable video export', keywords: 'webm animation record', run: toggleTurntable },
-      { id: 'textures', label: 'Browse free textures', hint: 'CC0', keywords: 'ambientcg pbr maps library', run: () => setFreeOpen(true) },
-      { id: 'hdri', label: 'Browse HDRI environments', hint: 'CC0', keywords: 'polyhaven lighting sky', run: () => setHdriOpen(true) },
+      { id: 'textures', label: 'Browse free textures', hint: 'CC0', keywords: 'ambientcg pbr maps library', run: openFree },
+      { id: 'hdri', label: 'Browse HDRI environments', hint: 'CC0', keywords: 'polyhaven lighting sky', run: openHdri },
+      { id: 'models', label: 'Browse free models', hint: 'CC0', keywords: 'gltf glb library samples', run: openModels },
       { id: 'quality-low', label: 'Quality · LOW', run: () => setQuality('LOW') },
       { id: 'quality-balanced', label: 'Quality · BALANCED', run: () => setQuality('BALANCED') },
       { id: 'quality-high', label: 'Quality · HIGH', run: () => setQuality('HIGH') },
@@ -1870,6 +2164,9 @@ export function StudioMock({
                       </p>
                     )}
                   </div>
+                  <button className="panel-item mono" onClick={openModels}>
+                    FREE MODELS…
+                  </button>
                   <button className="panel-item mono" onClick={() => void openAssets()}>
                     BROWSE ALL ASSETS…
                   </button>
@@ -1965,6 +2262,8 @@ export function StudioMock({
                     <BatchRenderer job={batchJob} />
                     <FpsProbe target={fpsRef} />
                     <SpinDriver group={spinGroupRef} spin={spinRef} />
+                    <AnimDriver nodeMapRef={nodeMapRef} keysRef={keysRef} anim={animRef} />
+                    <RenderBridge api={renderApi} />
                     {!readOnly && (
                       <SceneGizmo
                         object={gizmoObject}
@@ -2605,10 +2904,25 @@ export function StudioMock({
               </button>
               {!readOnly && (
                 <>
-                  <button className="cam-btn mono" onClick={() => setFreeOpen(true)}>
+                  <button
+                    className="cam-btn mono accent"
+                    onClick={() => void exportPngHiRes()}
+                    disabled={renderingHi}
+                    title={`Offscreen ${renderScale}× render → PNG`}
+                  >
+                    {renderingHi ? 'RENDERING…' : `PNG ${renderScale}×`}
+                  </button>
+                  <button
+                    className="cam-btn mono"
+                    onClick={() => setRenderScale((s) => (s === 2 ? 4 : 2))}
+                    title="Toggle hi-res scale"
+                  >
+                    {renderScale === 2 ? '2×' : '4×'}⇄
+                  </button>
+                  <button className="cam-btn mono" onClick={() => setLibOpen('tex')}>
                     TEXTURES
                   </button>
-                  <button className="cam-btn mono" onClick={() => setHdriOpen(true)}>
+                  <button className="cam-btn mono" onClick={() => setLibOpen('hdri')}>
                     HDRI
                   </button>
                   <button className="cam-btn mono" onClick={() => setViewsOpen(true)}>
@@ -2689,119 +3003,284 @@ export function StudioMock({
           {timelineOpen && !readOnly && (
             <div className="mock-timeline mono">
               <span className="tl-label">TIMELINE</span>
-              <input
-                type="range"
-                className="tl-scrub"
-                min={0}
-                max={spinUi.duration}
-                step={0.05}
-                value={spinUi.t}
-                onChange={(e) => scrubSpin(+e.target.value)}
-              />
-              <span className="tl-time">
-                {spinUi.t.toFixed(1)}s / {spinUi.duration}s
-              </span>
-              <button className="cam-btn mono" onClick={toggleSpin}>
-                {spinUi.playing ? '❚❚' : '▶'}
-              </button>
-              <label className="tl-len">
-                LEN
-                <input
-                  type="number"
-                  min={2}
-                  max={30}
-                  step={1}
-                  value={spinUi.duration}
-                  onChange={(e) => setSpinDuration(Math.min(30, Math.max(2, +e.target.value || 6)))}
-                />
-              </label>
+              <div className="tl-modes">
+                <button
+                  className={`cam-btn mono ${animMode === 'spin' ? 'active' : ''}`}
+                  onClick={() => setAnimMode('spin')}
+                >
+                  SPIN
+                </button>
+                <button
+                  className={`cam-btn mono ${animMode === 'keys' ? 'active' : ''}`}
+                  onClick={() => setAnimMode('keys')}
+                >
+                  KEYS
+                </button>
+              </div>
+              {animMode === 'spin' ? (
+                <>
+                  <input
+                    type="range"
+                    className="tl-scrub"
+                    min={0}
+                    max={spinUi.duration}
+                    step={0.05}
+                    value={spinUi.t}
+                    onChange={(e) => scrubSpin(+e.target.value)}
+                  />
+                  <span className="tl-time">
+                    {spinUi.t.toFixed(1)}s / {spinUi.duration}s
+                  </span>
+                  <button className="cam-btn mono" onClick={toggleSpin}>
+                    {spinUi.playing ? '❚❚' : '▶'}
+                  </button>
+                  <label className="tl-len">
+                    LEN
+                    <input
+                      type="number"
+                      min={2}
+                      max={30}
+                      step={1}
+                      value={spinUi.duration}
+                      onChange={(e) =>
+                        setSpinDuration(Math.min(30, Math.max(2, +e.target.value || 6)))
+                      }
+                    />
+                  </label>
+                </>
+              ) : (
+                <>
+                  <input
+                    type="range"
+                    className="tl-scrub"
+                    min={0}
+                    max={animUi.duration}
+                    step={0.05}
+                    value={animUi.t}
+                    onChange={(e) => scrubAnim(+e.target.value)}
+                  />
+                  <span className="tl-time">
+                    {animUi.t.toFixed(1)}s / {animUi.duration}s · {animUi.keys} KEYS
+                  </span>
+                  <button
+                    className="cam-btn mono"
+                    onClick={setKey}
+                    disabled={!selectedNode}
+                    title={
+                      selectedNode
+                        ? `Key ${selectedNode.name} at playhead`
+                        : 'Select a node in HIERARCHY first'
+                    }
+                  >
+                    SET KEY
+                  </button>
+                  <button className="cam-btn mono" onClick={clearKeys} disabled={animUi.keys === 0}>
+                    CLEAR
+                  </button>
+                  <button className="cam-btn mono" onClick={toggleAnim}>
+                    {animUi.playing ? '❚❚' : '▶'}
+                  </button>
+                  <label className="tl-len">
+                    LEN
+                    <input
+                      type="number"
+                      min={1}
+                      max={60}
+                      step={1}
+                      value={animUi.duration}
+                      onChange={(e) =>
+                        setAnimDuration(Math.min(60, Math.max(1, +e.target.value || 10)))
+                      }
+                    />
+                  </label>
+                  <button
+                    className="cam-btn mono accent"
+                    onClick={recordAnimation}
+                    disabled={animUi.keys === 0}
+                    title="Record the animation to MP4/WebM"
+                  >
+                    {recording ? '■ STOP' : '● REC'}
+                  </button>
+                </>
+              )}
             </div>
           )}
         </div>
       </Reveal>
 
-      {freeOpen && (
-        <Modal title="Free texture library · ambientCG (CC0)" onClose={() => setFreeOpen(false)}>
-          <div className="preset-save">
-            <input
-              className="preset-input mono"
-              placeholder="SEARCH — FABRIC, METAL, WOOD…"
-              value={acgQuery}
-              onChange={(e) => setAcgQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') void searchFree()
-              }}
-            />
-            <button className="cam-btn mono" onClick={() => void searchFree()}>
-              GO
-            </button>
+      {libOpen && (
+        <Modal
+          title="Asset library · CC0"
+          onClose={() => setLibOpen(null)}
+        >
+          <div className="lib-tabs mono">
+            {(
+              [
+                ['tex', 'TEXTURES'],
+                ['hdri', 'ENVIRONMENTS'],
+                ['models', 'MODELS'],
+              ] as [LibraryTab, string][]
+            ).map(([tab, label]) => (
+              <button
+                key={tab}
+                className={`lib-tab ${libOpen === tab ? 'active' : ''}`}
+                onClick={() => {
+                  setLibOpen(tab)
+                  if (tab === 'tex' && acgResults.length === 0 && !acgLoading)
+                    void searchFree()
+                  if (tab === 'hdri' && hdriResults.length === 0 && !hdriLoading)
+                    void searchHdri()
+                  if (tab === 'models') openModels()
+                }}
+              >
+                {label}
+              </button>
+            ))}
           </div>
-          {acgError && <p className="mono preset-empty">{acgError}</p>}
-          {acgLoading ? (
-            <p className="mono page-note">LOADING…</p>
-          ) : (
-            <div className="asset-grid">
-              {acgResults.map((a) => (
-                <button
-                  key={a.id}
-                  className="asset-cell"
-                  onClick={() => applyAcg(a)}
-                  title={a.name}
-                >
-                  <img src={a.thumb} alt={a.name} loading="lazy" />
-                  <span className="mono">{a.name.toUpperCase()}</span>
-                </button>
-              ))}
-              {acgResults.length === 0 && !acgError && (
-                <p className="mono page-note">NO RESULTS</p>
-              )}
-            </div>
-          )}
-          <p className="mono preset-empty">
-            APPLIES COLOR + ROUGHNESS + NORMAL + AO MAPS · 1K JPG
-          </p>
-        </Modal>
-      )}
 
-      {hdriOpen && (
-        <Modal title="Free environments · Poly Haven (CC0)" onClose={() => setHdriOpen(false)}>
-          <div className="preset-save">
-            <input
-              className="preset-input mono"
-              placeholder="SEARCH — STUDIO, CITY, FOREST…"
-              value={hdriQuery}
-              onChange={(e) => setHdriQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') void searchHdri()
-              }}
-            />
-            <button className="cam-btn mono" onClick={() => void searchHdri()}>
-              GO
-            </button>
-          </div>
-          {hdriLoading ? (
-            <p className="mono page-note">LOADING…</p>
-          ) : (
-            <div className="asset-grid">
-              {hdriResults.map((h) => (
-                <button
-                  key={h.id}
-                  className={`asset-cell ${envHdri === h.id ? 'active' : ''}`}
-                  onClick={() => pickHdri(h)}
-                  title={h.categories.join(' · ')}
-                >
-                  <img src={h.thumb} alt={h.name} loading="lazy" />
-                  <span className="mono">{h.name.toUpperCase()}</span>
+          {libOpen === 'tex' && (
+            <>
+              <div className="preset-save">
+                <input
+                  className="preset-input mono"
+                  placeholder="SEARCH — FABRIC, METAL, WOOD…"
+                  value={acgQuery}
+                  onChange={(e) => setAcgQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void searchFree()
+                  }}
+                />
+                <button className="cam-btn mono" onClick={() => void searchFree()}>
+                  GO
                 </button>
-              ))}
-              {hdriResults.length === 0 && (
-                <p className="mono page-note">NO RESULTS</p>
+              </div>
+              {acgError && <p className="mono preset-empty">{acgError}</p>}
+              {acgLoading ? (
+                <p className="mono page-note">LOADING…</p>
+              ) : (
+                <div className="asset-grid">
+                  {acgResults.map((a) => (
+                    <button
+                      key={a.id}
+                      className="asset-cell"
+                      onClick={() => applyAcg(a)}
+                      title={a.name}
+                    >
+                      <img src={a.thumb} alt={a.name} loading="lazy" />
+                      <span className="mono">{a.name.toUpperCase()}</span>
+                    </button>
+                  ))}
+                  {acgResults.length === 0 && !acgError && (
+                    <p className="mono page-note">NO RESULTS</p>
+                  )}
+                </div>
               )}
-            </div>
+              <p className="mono preset-empty">
+                APPLIES COLOR + ROUGHNESS + NORMAL + AO MAPS · 1K JPG · AMBIENTCG
+              </p>
+            </>
           )}
-          <p className="mono preset-empty">
-            1K HDR · REAL IMAGE-BASED LIGHTING + BACKDROP
-          </p>
+
+          {libOpen === 'hdri' && (
+            <>
+              <div className="preset-save">
+                <input
+                  className="preset-input mono"
+                  placeholder="SEARCH — STUDIO, CITY, FOREST…"
+                  value={hdriQuery}
+                  onChange={(e) => setHdriQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void searchHdri()
+                  }}
+                />
+                <button className="cam-btn mono" onClick={() => void searchHdri()}>
+                  GO
+                </button>
+              </div>
+              {hdriLoading ? (
+                <p className="mono page-note">LOADING…</p>
+              ) : (
+                <div className="asset-grid">
+                  {hdriResults.map((h) => (
+                    <button
+                      key={h.id}
+                      className={`asset-cell ${envHdri === h.id ? 'active' : ''}`}
+                      onClick={() => pickHdri(h)}
+                      title={h.categories.join(' · ')}
+                    >
+                      <img src={h.thumb} alt={h.name} loading="lazy" />
+                      <span className="mono">{h.name.toUpperCase()}</span>
+                    </button>
+                  ))}
+                  {hdriResults.length === 0 && (
+                    <p className="mono page-note">NO RESULTS</p>
+                  )}
+                </div>
+              )}
+              <p className="mono preset-empty">
+                1K HDR · REAL IMAGE-BASED LIGHTING + BACKDROP · POLY HAVEN
+              </p>
+            </>
+          )}
+
+          {libOpen === 'models' && (
+            <>
+              <div className="preset-save">
+                <input
+                  className="preset-input mono"
+                  placeholder="SEARCH — CAMERA, VEHICLE, FURNITURE…"
+                  value={modelQuery}
+                  onChange={(e) => setModelQuery(e.target.value)}
+                />
+                <button
+                  className="cam-btn mono"
+                  onClick={() => void loadModelCatalog()}
+                  disabled={modelLoading}
+                >
+                  {modelLoading ? '…' : 'RELOAD'}
+                </button>
+              </div>
+              {modelError && <p className="mono preset-empty">{modelError}</p>}
+              {modelLoading && modelCatalog === null ? (
+                <p className="mono page-note">LOADING CATALOG…</p>
+              ) : (
+                <div className="asset-grid">
+                  {modelResults.map((m) => (
+                    <div key={m.id} className="asset-cell model-cell">
+                      <button
+                        className="model-thumb-btn"
+                        onClick={() => pickFreeModel(m, false)}
+                        title={`Load ${m.name} as primary model`}
+                      >
+                        <img src={m.thumb} alt={m.name} loading="lazy" />
+                      </button>
+                      <span className="mono model-cell-name">
+                        {m.name.toUpperCase()}
+                        {m.size > 0 && (
+                          <em className="model-cell-size">
+                            {(m.size / 1024 / 1024).toFixed(1)} MB
+                          </em>
+                        )}
+                      </span>
+                      <button
+                        className="cam-btn mono tex-up"
+                        onClick={() => pickFreeModel(m, true)}
+                        title="Add to scene alongside current model"
+                      >
+                        + ADD
+                      </button>
+                    </div>
+                  ))}
+                  {modelResults.length === 0 && !modelError && (
+                    <p className="mono page-note">NO RESULTS</p>
+                  )}
+                </div>
+              )}
+              <p className="mono preset-empty">
+                CLICK THUMB = PRIMARY MODEL · + ADD = EXTRA MODEL · KHRONOS glTF SAMPLES (CC0)
+              </p>
+            </>
+          )}
         </Modal>
       )}
 
