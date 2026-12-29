@@ -642,6 +642,18 @@ function SceneGizmo({
 
 const SPIN_SPEED = 0.9 // rad/s — full turntable rev every ~7s
 
+/** Blender-style single-key shortcuts → hotkeysRef action names. */
+const BLENDER_KEYS: Record<string, string> = {
+  g: 'move', // grab → translate gizmo
+  r: 'rotate',
+  s: 'scale',
+  '1': 'front', // numpad-style views
+  '3': 'right',
+  '7': 'top',
+  '0': 'persp',
+  h: 'hide', // hide selected node (Alt+H shows all)
+}
+
 type SpinState = { playing: boolean; duration: number; t: number; offset: number; loop: boolean }
 
 /** Drives whole-scene rotation for the timeline/turntable preview.
@@ -1069,7 +1081,6 @@ function CustomLights() {
 
   return (
     <>
-      <p className="panel-label mono">CUSTOM LIGHTS</p>
       {extraLights.length === 0 && (
         <p className="mono preset-empty">NO CUSTOM LIGHTS</p>
       )}
@@ -2158,10 +2169,36 @@ export function StudioMock({
           if (onSaveRequest) onSaveRequest()
           else exportConfig()
         }
+        // Blender Ctrl+Num1 = back view; Ctrl+F12 = render (F12 alone is
+        // captured by devtools before the page sees it).
+        else if (e.key === '1') { e.preventDefault(); setView('BACK') }
+        else if (k === 'f12') { e.preventDefault(); hotkeysRef.current.render?.() }
         return
       }
       if (e.key === 'f' || e.key === 'F') setView('¾ VIEW')
-      else if (e.key === 'r' || e.key === 'R') reset()
+      // Blender numpad '.' frames the selection/scene.
+      if (e.key === '.') {
+        e.preventDefault()
+        hotkeysRef.current.frame?.()
+        return
+      }
+      // Blender X/Del removes — closest safe equivalent is hide node.
+      if (e.key === 'Delete' || e.key === 'x' || e.key === 'X') {
+        e.preventDefault()
+        hotkeysRef.current.del?.()
+        return
+      }
+      if (e.altKey && (e.key === 'h' || e.key === 'H')) {
+        e.preventDefault()
+        hotkeysRef.current.unhide?.()
+        return
+      }
+      const bk = BLENDER_KEYS[e.key.length === 1 ? e.key.toLowerCase() : '']
+      if (bk) {
+        e.preventDefault()
+        hotkeysRef.current[bk]?.()
+        return
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -2703,6 +2740,31 @@ export function StudioMock({
     return ids
   }, [nodes, hiddenNodeNames])
 
+  // Blender-style hotkey actions — synced every render so the single
+  // window keydown listener always invokes the latest closures.
+  const hotkeysRef = useRef<Record<string, () => void>>({})
+  useEffect(() => {
+    hotkeysRef.current = {
+      move: () => setGizmoMode('translate'),
+      rotate: () => setGizmoMode('rotate'),
+      scale: () => setGizmoMode('scale'),
+      front: () => setView('FRONT'),
+      back: () => setView('BACK'),
+      right: () => setView('RIGHT'),
+      top: () => setView('TOP'),
+      persp: () => setView('¾ VIEW'),
+      frame: () => void camApi.current?.frameAll(),
+      hide: () => {
+        if (selectedNode) toggleNodeVisible(selectedNode)
+      },
+      unhide: () => setHiddenNodes([]),
+      del: () => {
+        if (selectedNode) toggleNodeVisible(selectedNode)
+      },
+      render: () => void exportPngHiRes(),
+    }
+  })
+
   return (
     <section className="studio" id="studio">
       <Reveal className="section-head">
@@ -3009,7 +3071,7 @@ export function StudioMock({
                     ⛶
                   </button>
                   <span className="viewport-hints mono">
-                    L-DRAG ORBIT · R-DRAG PAN · WHEEL ZOOM
+                    G/R/S TRANSFORM · 1/3/7/0 VIEWS · L-DRAG ORBIT · R-DRAG PAN
                   </span>
                   <span className="viewport-tag tag-perf mono" ref={fpsRef}>
                     — FPS
@@ -3332,7 +3394,8 @@ export function StudioMock({
               </details>
               )}
 
-              <p className="panel-label mono">LIGHTING</p>
+              <details className="mat-sec" open>
+              <summary className="panel-label mono mat-sum">LIGHTING</summary>
               <div className="finishes">
                 {LIGHTING_PRESETS.map((l) => (
                   <button
@@ -3410,8 +3473,10 @@ export function StudioMock({
                   />
                 </label>
               </div>
+              </details>
 
-              <p className="panel-label mono">ENVIRONMENT</p>
+              <details className="mat-sec" open>
+              <summary className="panel-label mono mat-sum">ENVIRONMENT</summary>
               <div className="finishes">
                 {(Object.keys(ENV_BG) as EnvPreset[]).map((p) => (
                   <button
@@ -3453,9 +3518,18 @@ export function StudioMock({
                   </button>
                 </div>
               )}
-              {selectedNode === null && <CustomLights />}
+              </details>
 
-          <p className="panel-label mono">QUALITY</p>
+              <details className="mat-sec" open>
+              <summary className="panel-label mono mat-sum">CUSTOM LIGHTS</summary>
+              {selectedNode === null && <CustomLights />}
+              {selectedNode !== null && (
+                <p className="mono preset-empty">SELECT NOTHING TO EDIT LIGHTS</p>
+              )}
+              </details>
+
+          <details className="mat-sec" open>
+          <summary className="panel-label mono mat-sum">QUALITY</summary>
               <div className="finishes">
                 {(['LOW', 'BALANCED', 'HIGH'] as Quality[]).map((q) => (
                   <button
@@ -3467,10 +3541,12 @@ export function StudioMock({
                   </button>
                 ))}
               </div>
+          </details>
 
               {!readOnly && (
                 <>
-                  <p className="panel-label mono">VARIANTS</p>
+                  <details className="mat-sec" open>
+                  <summary className="panel-label mono mat-sum">VARIANTS</summary>
                   <div className="preset-list">
                     {variants.map((v) => (
                       <div key={v.id} className="preset-row">
@@ -3518,8 +3594,10 @@ export function StudioMock({
                       SAVE
                     </button>
                   </div>
+                  </details>
 
-                  <p className="panel-label mono">MATERIAL LIBRARY</p>
+                  <details className="mat-sec" open>
+                  <summary className="panel-label mono mat-sum">MATERIAL LIBRARY</summary>
                   <div className="preset-list">
                     {materialPresets.map((p) => (
                       <div key={p.id} className="preset-row">
@@ -3567,6 +3645,7 @@ export function StudioMock({
                       SAVE
                     </button>
                   </div>
+                  </details>
                 </>
               )}
             </aside>
