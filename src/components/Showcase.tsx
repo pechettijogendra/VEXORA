@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom'
 import { Reveal } from './Reveal'
+import { ModelThumb } from './ModelThumb'
 
 // Only models whose files are bundled and licensed ship here.
 const PRODUCTS = [
@@ -8,12 +9,14 @@ const PRODUCTS = [
     category: 'CONSUMER ELECTRONICS',
     desc: 'PBR speaker with detected material slots — the studio default model.',
     tag: 'GLB / 2.2 MB',
+    model: '/models/boom-box.glb',
   },
   {
     name: 'Coffee Mug',
     category: 'HOME PRODUCTS',
     desc: 'Minimal ceramic form for material and finish studies.',
     tag: 'GLB / 528 KB',
+    model: '/models/coffee-mug.glb',
   },
 ]
 
@@ -34,7 +37,7 @@ export function Showcase() {
             <Reveal key={p.name} delay={i * 100}>
               <article className="showcase-card">
                 <div className="showcase-visual">
-                  <span className="project-thumb-mark">V</span>
+                  <ModelThumb url={p.model} />
                   <span className="project-thumb-type mono">{p.tag}</span>
                 </div>
                 <div className="showcase-body">

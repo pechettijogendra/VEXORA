@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom'
 import { Reveal } from '../components/Reveal'
+import { ModelThumb } from '../components/ModelThumb'
 
 const MODELS = [
   {
@@ -65,7 +66,7 @@ export function ExplorePage() {
           <Reveal key={m.name} delay={i * 100}>
             <article className="explore-card">
               <div className="explore-thumb">
-                <span className="project-thumb-mark">V</span>
+                <ModelThumb url={m.model} />
                 <span className="project-thumb-type mono">GLB / {m.size}</span>
               </div>
               <div className="explore-body">

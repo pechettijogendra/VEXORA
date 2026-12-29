@@ -618,12 +618,26 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  height: auto;
+  min-height: 44px;
+  padding: 6px 20px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.mock-bottom::-webkit-scrollbar {
+  display: none;
+}
+
+.mock-bottom .cam-btn {
+  flex-shrink: 0;
 }
 
 .mock-tools {
   margin-left: auto;
   display: flex;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .cam-btn {

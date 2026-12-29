@@ -794,6 +794,7 @@
 }
 
 .template-thumb {
+  position: relative;
   aspect-ratio: 16 / 9;
   background: var(--carbon);
   display: flex;

@@ -255,6 +255,17 @@ export function EditorPage() {
 
   const handleSaveRequest = useCallback(() => void saveNow(), [saveNow])
 
+  // Auto-capture a thumbnail once after load when the project has none —
+  // project cards otherwise fall back to the placeholder mark.
+  const thumbTried = useRef(false)
+  useEffect(() => {
+    if (state !== 'ready' || !project || project.thumbnail_url || thumbTried.current) return
+    thumbTried.current = true
+    const t = window.setTimeout(() => captureThumb(), 5000)
+    return () => window.clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state, project?.id])
+
   const commitName = () => {
     const trimmed = name.trim()
     if (!project || !trimmed || trimmed === project.name) return

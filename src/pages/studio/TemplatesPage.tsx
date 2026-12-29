@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../hooks/useAuth'
 import { createProject } from '../../lib/db'
 import { rateLimit } from '../../lib/rateLimit'
+import { ModelThumb } from '../../components/ModelThumb'
 
 const TEMPLATES = [
   {
@@ -63,7 +64,11 @@ export function TemplatesPage() {
         {TEMPLATES.map((t) => (
           <article key={t.id} className="template-card">
             <div className="template-thumb">
-              <span className="project-thumb-mark">V</span>
+              {t.model ? (
+                <ModelThumb url={t.model} />
+              ) : (
+                <span className="project-thumb-mark">V</span>
+              )}
             </div>
             <div className="template-body">
               <h3>{t.name}</h3>
