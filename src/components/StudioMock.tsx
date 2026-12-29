@@ -272,6 +272,8 @@ export function StudioMock({
   const lightTune = useConfigStore((s) => s.lightTune)
   const hiddenNodeNames = useConfigStore((s) => s.hiddenNodes)
   const nodeTransforms = useConfigStore((s) => s.nodeTransforms)
+  const materialPresets = useConfigStore((s) => s.materialPresets)
+  const variants = useConfigStore((s) => s.variants)
   const {
     setComponent,
     setColor,
@@ -288,6 +290,11 @@ export function StudioMock({
     setLightTune,
     setNodeTransform,
     setHiddenNodes,
+    saveMaterialPreset,
+    deleteMaterialPreset,
+    saveVariant,
+    deleteVariant,
+    applyLook,
     reset,
     undo,
     redo,
@@ -321,6 +328,8 @@ export function StudioMock({
       return []
     }
   })
+  const [presetName, setPresetName] = useState('')
+  const [variantName, setVariantName] = useState('')
   const { user, signInWithGoogle } = useAuth()
 
   const onModelReady = useCallback(
@@ -1177,6 +1186,108 @@ export function StudioMock({
                   </button>
                 ))}
               </div>
+
+              {!readOnly && (
+                <>
+                  <p className="panel-label mono">VARIANTS</p>
+                  <div className="preset-list">
+                    {variants.map((v) => (
+                      <div key={v.id} className="preset-row">
+                        <button
+                          className="panel-item mono"
+                          onClick={() => applyLook(v.look)}
+                          title={`${v.look.color} · ${v.look.finish}`}
+                        >
+                          {v.name.toUpperCase()}
+                        </button>
+                        <button
+                          className="preset-del mono"
+                          onClick={() => deleteVariant(v.id)}
+                          aria-label={`Delete variant ${v.name}`}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                    {variants.length === 0 && (
+                      <p className="mono preset-empty">NO VARIANTS YET</p>
+                    )}
+                  </div>
+                  <div className="preset-save">
+                    <input
+                      className="preset-input mono"
+                      placeholder="VARIANT NAME"
+                      value={variantName}
+                      onChange={(e) => setVariantName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && variantName.trim()) {
+                          saveVariant(variantName)
+                          setVariantName('')
+                        }
+                      }}
+                    />
+                    <button
+                      className="cam-btn mono"
+                      disabled={!variantName.trim()}
+                      onClick={() => {
+                        saveVariant(variantName)
+                        setVariantName('')
+                      }}
+                    >
+                      SAVE
+                    </button>
+                  </div>
+
+                  <p className="panel-label mono">MATERIAL LIBRARY</p>
+                  <div className="preset-list">
+                    {materialPresets.map((p) => (
+                      <div key={p.id} className="preset-row">
+                        <button
+                          className="panel-item mono"
+                          onClick={() => applyLook(p.look)}
+                          title={`${p.look.color} · ${p.look.finish}`}
+                        >
+                          {p.name.toUpperCase()}
+                        </button>
+                        <button
+                          className="preset-del mono"
+                          onClick={() => deleteMaterialPreset(p.id)}
+                          aria-label={`Delete preset ${p.name}`}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                    {materialPresets.length === 0 && (
+                      <p className="mono preset-empty">NO SAVED MATERIALS</p>
+                    )}
+                  </div>
+                  <div className="preset-save">
+                    <input
+                      className="preset-input mono"
+                      placeholder="MATERIAL NAME"
+                      value={presetName}
+                      onChange={(e) => setPresetName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && presetName.trim()) {
+                          saveMaterialPreset(presetName)
+                          setPresetName('')
+                        }
+                      }}
+                    />
+                    <button
+                      className="cam-btn mono"
+                      disabled={!presetName.trim()}
+                      onClick={() => {
+                        saveMaterialPreset(presetName)
+                        setPresetName('')
+                      }}
+                    >
+                      SAVE
+                    </button>
+                  </div>
+                </>
+              )}
             </aside>
           </div>
           <div className="mock-bar mock-bottom">

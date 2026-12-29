@@ -131,6 +131,14 @@ export function EditorPage() {
               ? (nt as never)
               : {},
           hiddenNodes: Array.isArray(hn) ? (hn as string[]) : [],
+          // Only override when the project actually stores presets —
+          // otherwise keep the device-local library from the zustand persist.
+          materialPresets: Array.isArray(cfg.materialPresets)
+            ? (cfg.materialPresets as never)
+            : useConfigStore.getState().materialPresets,
+          variants: Array.isArray(cfg.variants)
+            ? (cfg.variants as never)
+            : useConfigStore.getState().variants,
         })
         setState('ready')
       } catch {
@@ -166,6 +174,8 @@ export function EditorPage() {
             lightTune: s.lightTune,
             nodeTransforms: s.nodeTransforms,
             hiddenNodes: s.hiddenNodes,
+            materialPresets: s.materialPresets,
+            variants: s.variants,
           },
           // Persist the portable asset reference while the resolved signed
           // URL is still the active model; a replaced model stores its URL.

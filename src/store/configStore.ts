@@ -73,6 +73,22 @@ export interface MaterialSlot {
   label: string
 }
 
+/** A reusable look: color + finish + surface + lighting + environment. */
+export interface LookSnapshot {
+  color: string
+  finish: Finish
+  surface: SurfaceProps
+  lighting: string
+  envPreset: string
+  lightTune: LightTune
+}
+
+export interface LookPreset {
+  id: string
+  name: string
+  look: LookSnapshot
+}
+
 interface ConfigState extends ConfigSnapshot {
   past: HistoryState[]
   future: HistoryState[]
@@ -96,6 +112,14 @@ interface ConfigState extends ConfigSnapshot {
   setNodeTransform: (name: string, t: NodeTransform | null) => void
   hiddenNodes: string[]
   setHiddenNodes: (names: string[]) => void
+  materialPresets: LookPreset[]
+  variants: LookPreset[]
+  saveMaterialPreset: (name: string) => void
+  deleteMaterialPreset: (id: string) => void
+  saveVariant: (name: string) => void
+  deleteVariant: (id: string) => void
+  /** Apply a stored look as ONE undoable step. */
+  applyLook: (look: LookSnapshot) => void
   setModelUrl: (url: string | null) => void
   setSlots: (slots: MaterialSlot[]) => void
   setComponent: (i: number) => void
@@ -195,6 +219,59 @@ export const useConfigStore = create<ConfigState>()(
         },
         nodeTransforms: {},
         hiddenNodes: [],
+        materialPresets: [],
+        variants: [],
+
+        saveMaterialPreset: (name) => {
+          const s = get()
+          const preset: LookPreset = {
+            id: crypto.randomUUID(),
+            name: name.trim() || 'UNTITLED',
+            look: {
+              color: s.color,
+              finish: s.finish,
+              surface: { ...s.surface },
+              lighting: s.lighting,
+              envPreset: s.envPreset,
+              lightTune: { ...s.lightTune, keyPos: [...s.lightTune.keyPos] as [number, number, number] },
+            },
+          }
+          set({ materialPresets: [...s.materialPresets, preset].slice(-24) })
+        },
+        deleteMaterialPreset: (id) =>
+          set((s) => ({
+            materialPresets: s.materialPresets.filter((p) => p.id !== id),
+          })),
+        saveVariant: (name) => {
+          const s = get()
+          const variant: LookPreset = {
+            id: crypto.randomUUID(),
+            name: name.trim() || 'VARIANT',
+            look: {
+              color: s.color,
+              finish: s.finish,
+              surface: { ...s.surface },
+              lighting: s.lighting,
+              envPreset: s.envPreset,
+              lightTune: { ...s.lightTune, keyPos: [...s.lightTune.keyPos] as [number, number, number] },
+            },
+          }
+          set({ variants: [...s.variants, variant].slice(-24) })
+        },
+        deleteVariant: (id) =>
+          set((s) => ({ variants: s.variants.filter((v) => v.id !== id) })),
+        applyLook: (look) =>
+          commit({
+            color: look.color,
+            finish: look.finish,
+            surface: { ...look.surface },
+            lighting: look.lighting,
+            envPreset: look.envPreset,
+            lightTune: {
+              ...look.lightTune,
+              keyPos: [...look.lightTune.keyPos] as [number, number, number],
+            },
+          }),
 
         setSurface: (patch) =>
           softCommit('surface', {
@@ -277,6 +354,8 @@ export const useConfigStore = create<ConfigState>()(
         lightTune: s.lightTune,
         nodeTransforms: s.nodeTransforms,
         hiddenNodes: s.hiddenNodes,
+        materialPresets: s.materialPresets,
+        variants: s.variants,
       }),
     },
   ),
@@ -306,6 +385,8 @@ export function exportConfig() {
     lightTune: s.lightTune,
     nodeTransforms: s.nodeTransforms,
     hiddenNodes: s.hiddenNodes,
+    materialPresets: s.materialPresets,
+    variants: s.variants,
     modelUrl: s.modelUrl?.startsWith('blob:') ? null : s.modelUrl,
     exportedAt: new Date().toISOString(),
     schemaVersion: 1,

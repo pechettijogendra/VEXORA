@@ -2190,3 +2190,77 @@
     gap: 8px 14px;
   }
 }
+
+/* ============ PRESETS / VARIANTS ============ */
+
+.preset-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.preset-row {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.preset-row .panel-item {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preset-del {
+  width: 26px;
+  flex-shrink: 0;
+  background: none;
+  border: 1px solid var(--border);
+  color: var(--stone);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s;
+}
+
+.preset-del:hover {
+  color: #b4552d;
+  border-color: #b4552d;
+}
+
+.preset-empty {
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  color: var(--stone);
+  margin: 4px 0 8px;
+}
+
+.preset-save {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 18px;
+}
+
+.preset-input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  outline: none;
+  text-transform: uppercase;
+}
+
+.preset-input:focus {
+  border-color: var(--carbon);
+}
+
+.preset-save .cam-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
