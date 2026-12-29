@@ -15,6 +15,9 @@ export function FinalCta() {
           <Link className="btn btn-primary" to="/auth">
             Start Creating
           </Link>
+          <Link className="btn btn-gloss" to="/auth">
+            Sign Up Free
+          </Link>
           <a
             className="btn btn-ghost"
             href="https://github.com/pechettijogendra/VEXORA"

@@ -113,6 +113,9 @@ export function Hero() {
           <Link className="btn btn-primary" to="/auth">
             Launch Studio
           </Link>
+          <Link className="btn btn-gloss" to="/auth">
+            Sign Up Free
+          </Link>
           <Link className="btn btn-ghost" to="/features">
             Explore Features
           </Link>

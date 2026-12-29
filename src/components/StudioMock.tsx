@@ -538,6 +538,7 @@ function BatchRenderer({ job }: { job: BatchJob | null }) {
   const camera = useThree((s) => s.camera)
   const controls = useThree((s) => s.controls) as OrbitControlsImpl | null
   const gl = useThree((s) => s.gl)
+  const scene = useThree((s) => s.scene)
   const jobRef = useRef<BatchJob | null>(null)
   jobRef.current = job
 
@@ -553,6 +554,13 @@ function BatchRenderer({ job }: { job: BatchJob | null }) {
     }
     void (async () => {
       const results: { name: string; blob: Blob }[] = []
+      const editorObjs: Object3D[] = []
+      scene.traverse((o) => {
+        if (o.name?.startsWith('EDITOR_')) {
+          editorObjs.push(o)
+          o.visible = false
+        }
+      })
       try {
         for (const v of j.views) {
           if (cancelled) break
@@ -568,6 +576,9 @@ function BatchRenderer({ job }: { job: BatchJob | null }) {
           if (blob) results.push({ name: v.name, blob })
         }
       } finally {
+        editorObjs.forEach((o) => {
+          o.visible = true
+        })
         if (controls) {
           controls.enabled = prevEnabled
           controls.autoRotate = prevAuto
@@ -627,9 +638,16 @@ function SceneGizmo({
   onDragEnd: () => void
 }) {
   const controls = useThree((s) => s.controls) as OrbitControlsImpl | null
+  const gizmoRef = useRef<{ getHelper?: () => Object3D } | null>(null)
+  // Name the in-scene helper so render paths can hide it (EDITOR_* prefix).
+  useEffect(() => {
+    const helper = gizmoRef.current?.getHelper?.()
+    if (helper) helper.name = 'EDITOR_GIZMO'
+  })
   if (!object) return null
   return (
     <TransformControls
+      ref={gizmoRef as never}
       object={object}
       mode={mode}
       onMouseDown={() => {
@@ -689,17 +707,25 @@ function SpinDriver({
 
 /* ---------------- Hi-res render + keyframe animation ---------------- */
 
+type RenderFormat = 'png' | 'jpeg'
+
 interface RenderApi {
-  /** Render the scene at `scale`× the current pixel ratio → PNG blob. */
-  render: (scale: number) => Promise<Blob | null>
+  /** Render the scene at `scale`× the current pixel ratio → image blob. */
+  render: (scale: number, format?: RenderFormat) => Promise<Blob | null>
   /** Render an exact W×H image in tiles (low GPU memory, yields between
-   *  tiles so the editor stays responsive) → PNG blob. */
+   *  tiles so the editor stays responsive) → image blob. */
   renderTiled: (opts: {
     width: number
     height: number
     tile?: number
+    format?: RenderFormat
     onProgress?: (done: number, total: number) => void
   }) => Promise<Blob | null>
+  /** Temporarily set the drawing-buffer size + camera aspect (video render). */
+  setSize: (w: number, h: number) => void
+  restoreSize: () => void
+  /** Toggle editor-only helpers (grid, edit overlays, gizmo) for export. */
+  setHelpersVisible: (v: boolean) => void
 }
 
 /** Exposes offscreen-resolution renders to UI outside the Canvas.
@@ -709,13 +735,49 @@ function RenderBridge({ api }: { api: { current: RenderApi | null } }) {
   const gl = useThree((s) => s.gl)
   const scene = useThree((s) => s.scene)
   const camera = useThree((s) => s.camera)
+  const sizeBackup = useRef<{ w: number; h: number; pr: number; aspect: number } | null>(null)
+  const mimeFor = (f?: RenderFormat) => (f === 'jpeg' ? 'image/jpeg' : 'image/png')
   useEffect(() => {
+    const hideHelpers = (v: boolean) => {
+      scene.traverse((o) => {
+        if (o.name?.startsWith('EDITOR_')) o.visible = v
+      })
+    }
     api.current = {
-      render: (scale) =>
+      setHelpersVisible: hideHelpers,
+      setSize: (w, h) => {
+        const size = new THREE.Vector2()
+        gl.getSize(size)
+        if (!sizeBackup.current) {
+          sizeBackup.current = {
+            w: size.x,
+            h: size.y,
+            pr: gl.getPixelRatio(),
+            aspect: (camera as THREE.PerspectiveCamera).aspect,
+          }
+        }
+        gl.setPixelRatio(1)
+        gl.setSize(w, h, false)
+        const cam = camera as THREE.PerspectiveCamera
+        cam.aspect = w / h
+        cam.updateProjectionMatrix()
+      },
+      restoreSize: () => {
+        const b = sizeBackup.current
+        if (!b) return
+        sizeBackup.current = null
+        gl.setPixelRatio(b.pr)
+        gl.setSize(b.w, b.h, false)
+        const cam = camera as THREE.PerspectiveCamera
+        cam.aspect = b.aspect
+        cam.updateProjectionMatrix()
+      },
+      render: (scale, format) =>
         new Promise((resolve) => {
           const size = new THREE.Vector2()
           gl.getSize(size)
           const prevPR = gl.getPixelRatio()
+          hideHelpers(false)
           gl.setPixelRatio(prevPR * scale)
           gl.setSize(size.x, size.y, false)
           gl.render(scene, camera)
@@ -723,12 +785,14 @@ function RenderBridge({ api }: { api: { current: RenderApi | null } }) {
             (b) => {
               gl.setPixelRatio(prevPR)
               gl.setSize(size.x, size.y, false)
+              hideHelpers(true)
               resolve(b)
             },
-            'image/png',
+            mimeFor(format),
+            format === 'jpeg' ? 0.92 : undefined,
           )
         }),
-      renderTiled: ({ width, height, tile = 2048, onProgress }) =>
+      renderTiled: ({ width, height, tile = 2048, format, onProgress }) =>
         new Promise((resolve) => {
           const size = new THREE.Vector2()
           gl.getSize(size)
@@ -753,6 +817,7 @@ function RenderBridge({ api }: { api: { current: RenderApi | null } }) {
           let done = 0
 
           const run = async () => {
+            hideHelpers(false)
             gl.setPixelRatio(1)
             for (let ty = 0; ty < rows; ty++) {
               for (let tx = 0; tx < cols; tx++) {
@@ -775,7 +840,12 @@ function RenderBridge({ api }: { api: { current: RenderApi | null } }) {
             cam.updateProjectionMatrix()
             gl.setPixelRatio(prevPR)
             gl.setSize(size.x, size.y, false)
-            out.toBlob((b) => resolve(b), 'image/png')
+            hideHelpers(true)
+            out.toBlob(
+              (b) => resolve(b),
+              mimeFor(format),
+              format === 'jpeg' ? 0.92 : undefined,
+            )
           }
           void run()
         }),
@@ -965,6 +1035,375 @@ function SelectionHighlight({ object }: { object: Object3D | null }) {
     }
   }, [object])
   return null
+}
+
+/* ---------------- Edit mode: vertex / edge / face selection ---------------- */
+
+type EditSelMode = 'vertex' | 'edge' | 'face'
+
+interface EditGeo {
+  pos: THREE.BufferAttribute
+  index: THREE.BufferAttribute | null
+  posCount: number
+  triCount: number
+  diag: number
+  edges: [number, number][] | null
+  allEdgePos: Float32Array | null
+}
+
+const buildEditGeo = (mesh: THREE.Mesh): EditGeo => {
+  const geo = mesh.geometry
+  const pos = geo.getAttribute('position') as THREE.BufferAttribute
+  const index = geo.getIndex()
+  const posCount = pos.count
+  const triCount = Math.floor((index ? index.count : posCount) / 3)
+  const box = new THREE.Box3().setFromBufferAttribute(pos)
+  const diag = box.getSize(new THREE.Vector3()).length() || 1
+  return { pos, index, posCount, triCount, diag, edges: null, allEdgePos: null }
+}
+
+const geoVert = (g: EditGeo, t: number, i: number): number =>
+  g.index ? (g.index.array as ArrayLike<number>)[t * 3 + i] : t * 3 + i
+
+const faceVerts = (g: EditGeo, f: number): [number, number, number] => [
+  geoVert(g, f, 0),
+  geoVert(g, f, 1),
+  geoVert(g, f, 2),
+]
+
+/** Unique edges of the whole mesh — built lazily on first edge-mode use. */
+const ensureEdges = (g: EditGeo): [number, number][] => {
+  if (g.edges) return g.edges
+  const edges: [number, number][] = []
+  const seen = new Set<number>()
+  const n = g.posCount
+  for (let t = 0; t < g.triCount; t++) {
+    const a = geoVert(g, t, 0)
+    const b = geoVert(g, t, 1)
+    const c = geoVert(g, t, 2)
+    for (const [p, q] of [
+      [a, b],
+      [b, c],
+      [c, a],
+    ] as const) {
+      const k = p < q ? p * n + q : q * n + p
+      if (!seen.has(k)) {
+        seen.add(k)
+        edges.push([p, q])
+      }
+    }
+  }
+  g.edges = edges
+  return edges
+}
+
+/** Raycast pick → vertex / edge / face ids under the cursor (mesh-local). */
+function pickEditElement(
+  hit: THREE.Intersection,
+  g: EditGeo,
+  mode: EditSelMode,
+): number[] | null {
+  const p = hit.point.clone()
+  ;(hit.object as THREE.Object3D).worldToLocal(p)
+  const arr = g.pos.array as ArrayLike<number>
+  const distToVert = (i: number) => {
+    const x = arr[i * 3] - p.x
+    const y = arr[i * 3 + 1] - p.y
+    const z = arr[i * 3 + 2] - p.z
+    return x * x + y * y + z * z
+  }
+  if (mode === 'face') {
+    return hit.faceIndex != null && hit.faceIndex >= 0 ? [hit.faceIndex] : null
+  }
+  if (mode === 'vertex') {
+    const limit = (g.diag * 0.12) ** 2
+    let best = -1
+    let bestD = limit
+    for (let i = 0; i < g.posCount; i++) {
+      const d = distToVert(i)
+      if (d < bestD) {
+        bestD = d
+        best = i
+      }
+    }
+    if (best >= 0) return [best]
+    // Fallback: nearest corner of the struck face — guarantees a pick.
+    if (hit.faceIndex != null && hit.faceIndex >= 0) {
+      const [a, b, c] = faceVerts(g, hit.faceIndex)
+      let fb = a
+      let fd = distToVert(a)
+      for (const i of [b, c]) {
+        const d = distToVert(i)
+        if (d < fd) {
+          fd = d
+          fb = i
+        }
+      }
+      return [fb]
+    }
+    return null
+  }
+  // Edge mode — nearest mesh edge to the hit point (full scan; edge
+  // counts are modest and this runs once per click).
+  if (hit.faceIndex == null || hit.faceIndex < 0) return null
+  const edges = ensureEdges(g)
+  let bestEi = -1
+  let bestD = (g.diag * 0.06) ** 2
+  for (let ei = 0; ei < edges.length; ei++) {
+    const [i, j] = edges[ei]
+    const ax = arr[i * 3]
+    const ay = arr[i * 3 + 1]
+    const az = arr[i * 3 + 2]
+    const abx = arr[j * 3] - ax
+    const aby = arr[j * 3 + 1] - ay
+    const abz = arr[j * 3 + 2] - az
+    const apx = p.x - ax
+    const apy = p.y - ay
+    const apz = p.z - az
+    const len2 = abx * abx + aby * aby + abz * abz || 1e-9
+    const u = Math.min(1, Math.max(0, (apx * abx + apy * aby + apz * abz) / len2))
+    const dx = apx - abx * u
+    const dy = apy - aby * u
+    const dz = apz - abz * u
+    const d = dx * dx + dy * dy + dz * dz
+    if (d < bestD) {
+      bestD = d
+      bestEi = ei
+    }
+  }
+  return bestEi >= 0 ? [bestEi] : null
+}
+
+/** Edit-mode viewport picking — clicks resolve to mesh elements instead of
+ *  scene nodes. Shift-click toggles elements, plain click replaces. */
+function EditPicker({
+  active,
+  mesh,
+  geo,
+  mode,
+  modalActive,
+  onElement,
+}: {
+  active: boolean
+  mesh: THREE.Mesh | null
+  geo: EditGeo | null
+  mode: EditSelMode
+  modalActive: boolean
+  onElement: (ids: number[] | null, additive: boolean) => void
+}) {
+  const gl = useThree((s) => s.gl)
+  const scene = useThree((s) => s.scene)
+  const camera = useThree((s) => s.camera)
+  const raycaster = useThree((s) => s.raycaster)
+  const cb = useRef(onElement)
+  useEffect(() => {
+    cb.current = onElement
+  }, [onElement])
+
+  useEffect(() => {
+    if (!active || !mesh || !geo) return
+    const el = gl.domElement
+    let downX = 0
+    let downY = 0
+    const onDown = (e: PointerEvent) => {
+      if (e.button === 0) {
+        downX = e.clientX
+        downY = e.clientY
+      }
+    }
+    const onUp = (e: PointerEvent) => {
+      if (e.button !== 0 || modalActive) return
+      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) return
+      const rect = el.getBoundingClientRect()
+      const ndc = new THREE.Vector2(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1,
+      )
+      raycaster.setFromCamera(ndc, camera)
+      const hits = raycaster.intersectObject(mesh, true)
+      const hit = hits.find((h) => {
+        let o: THREE.Object3D | null = h.object
+        while (o) {
+          if (o === mesh) return true
+          o = o.parent
+        }
+        return false
+      })
+      if (!hit) {
+        cb.current(null, e.shiftKey)
+        return
+      }
+      cb.current(pickEditElement(hit, geo, mode), e.shiftKey)
+    }
+    el.addEventListener('pointerdown', onDown)
+    el.addEventListener('pointerup', onUp)
+    return () => {
+      el.removeEventListener('pointerdown', onDown)
+      el.removeEventListener('pointerup', onUp)
+    }
+  }, [active, mesh, geo, mode, modalActive, gl, scene, camera, raycaster])
+  return null
+}
+
+/** Renders the active edit-mode selection: vertex points, edge lines or
+ *  translucent face patches. Named EDITOR_* so render paths can hide it. */
+function EditOverlay({
+  geo,
+  mode,
+  ids,
+}: {
+  geo: EditGeo
+  mode: EditSelMode
+  ids: number[]
+}) {
+  const overlay = useMemo(() => {
+    if (ids.length === 0) return null
+    const group = new THREE.Group()
+    group.name = 'EDITOR_OVERLAYS'
+    const arr = geo.pos.array as ArrayLike<number>
+    const lime = new THREE.Color('#a5d66f')
+
+    if (mode === 'vertex') {
+      const g = new THREE.BufferGeometry()
+      g.setAttribute(
+        'position',
+        new THREE.BufferAttribute(
+          geo.pos.array instanceof Float32Array
+            ? geo.pos.array
+            : new Float32Array(geo.pos.array as ArrayLike<number>),
+          3,
+        ),
+      )
+      const colors = new Float32Array(geo.posCount * 3)
+      const dim = new THREE.Color('#3a3f46')
+      for (let i = 0; i < geo.posCount; i++) {
+        colors[i * 3] = dim.r
+        colors[i * 3 + 1] = dim.g
+        colors[i * 3 + 2] = dim.b
+      }
+      for (const i of ids) {
+        colors[i * 3] = lime.r
+        colors[i * 3 + 1] = lime.g
+        colors[i * 3 + 2] = lime.b
+      }
+      g.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+      const pts = new THREE.Points(
+        g,
+        new THREE.PointsMaterial({
+          size: 5,
+          sizeAttenuation: false,
+          vertexColors: true,
+          depthTest: false,
+          transparent: true,
+          opacity: 0.9,
+        }),
+      )
+      pts.renderOrder = 999
+      pts.frustumCulled = false
+      group.add(pts)
+    } else if (mode === 'edge') {
+      const edges = ensureEdges(geo)
+      const pos: number[] = []
+      const col: number[] = []
+      for (const ei of ids) {
+        const [a, b] = edges[ei] ?? [-1, -1]
+        if (a < 0) continue
+        pos.push(arr[a * 3], arr[a * 3 + 1], arr[a * 3 + 2], arr[b * 3], arr[b * 3 + 1], arr[b * 3 + 2])
+        col.push(lime.r, lime.g, lime.b, lime.r, lime.g, lime.b)
+      }
+      if (pos.length) {
+        const g = new THREE.BufferGeometry()
+        g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3))
+        g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(col), 3))
+        const lines = new THREE.LineSegments(
+          g,
+          new THREE.LineBasicMaterial({ vertexColors: true, depthTest: false, transparent: true }),
+        )
+        lines.renderOrder = 999
+        group.add(lines)
+      }
+      // Faint full wireframe for context on reasonably-sized meshes.
+      if (geo.triCount <= 30000) {
+        const all = ensureEdges(geo)
+        const fp = new Float32Array(all.length * 6)
+        let k = 0
+        for (const [a, b] of all) {
+          fp[k++] = arr[a * 3]; fp[k++] = arr[a * 3 + 1]; fp[k++] = arr[a * 3 + 2]
+          fp[k++] = arr[b * 3]; fp[k++] = arr[b * 3 + 1]; fp[k++] = arr[b * 3 + 2]
+        }
+        const g = new THREE.BufferGeometry()
+        g.setAttribute('position', new THREE.BufferAttribute(fp, 3))
+        const wl = new THREE.LineSegments(
+          g,
+          new THREE.LineBasicMaterial({ color: '#2c3138', depthTest: false, transparent: true, opacity: 0.5 }),
+        )
+        wl.renderOrder = 998
+        group.add(wl)
+      }
+    } else {
+      // Face mode — translucent lime patches over selected triangles.
+      const pos: number[] = []
+      for (const f of ids) {
+        const [a, b, c] = faceVerts(geo, f)
+        for (const i of [a, b, c]) {
+          pos.push(arr[i * 3], arr[i * 3 + 1], arr[i * 3 + 2])
+        }
+      }
+      if (pos.length) {
+        const g = new THREE.BufferGeometry()
+        g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3))
+        const m = new THREE.MeshBasicMaterial({
+          color: lime,
+          transparent: true,
+          opacity: 0.38,
+          depthTest: false,
+          side: THREE.DoubleSide,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+        })
+        const mesh = new THREE.Mesh(g, m)
+        mesh.renderOrder = 998
+        group.add(mesh)
+      }
+    }
+    return group.children.length ? group : null
+  }, [geo, mode, ids])
+
+  useEffect(
+    () => () => {
+      overlay?.traverse((o) => {
+        const anyO = o as THREE.Mesh
+        anyO.geometry?.dispose?.()
+        const mat = anyO.material as THREE.Material | THREE.Material[] | undefined
+        if (Array.isArray(mat)) mat.forEach((x) => x.dispose())
+        else mat?.dispose?.()
+      })
+    },
+    [overlay],
+  )
+  if (!overlay) return null
+  return <primitive object={overlay} />
+}
+
+/** Editor-only ground grid — named EDITOR_GRID so render/record paths hide it. */
+function EditorGrid() {
+  const ref = useRef<THREE.GridHelper>(null)
+  useEffect(() => {
+    const m = ref.current?.material as THREE.LineBasicMaterial | undefined
+    if (m) {
+      m.transparent = true
+      m.opacity = 0.45
+      m.depthWrite = false
+    }
+  }, [])
+  return (
+    <gridHelper
+      ref={ref}
+      name="EDITOR_GRID"
+      args={[30, 30, '#2e333b', '#1b1e23']}
+      position={[0, -1.416, 0]}
+    />
+  )
 }
 
 /** Writes a live perf readout (FPS + scene triangles + mesh count) into a
@@ -1950,10 +2389,117 @@ export function StudioMock({
   /** Viewport click → same selection path as the hierarchy list;
    *  clicking empty space deselects. Suppressed during modal transform. */
   const handleViewportPick = (node: SceneNode | null) => {
-    if (modalRef.current) return
+    if (modalRef.current || editMode) return
     if (node) selectNode(node)
     else setSelectedNode(null)
   }
+
+  /* ---------------- Edit mode (Tab) — vertex/edge/face ---------------- */
+
+  const [editMode, setEditMode] = useState(false)
+  const [editSelMode, setEditSelMode] = useState<EditSelMode>('face')
+  // Blender keeps a separate selection per element type.
+  const [editSel, setEditSel] = useState<Record<EditSelMode, number[]>>({
+    vertex: [],
+    edge: [],
+    face: [],
+  })
+  const [editGeo, setEditGeo] = useState<EditGeo | null>(null)
+  const [editCounts, setEditCounts] = useState({ v: 0, e: 0, f: 0 })
+  const editGeoRef = useRef(new Map<string, EditGeo>())
+
+  const geoForMesh = (mesh: THREE.Mesh): EditGeo => {
+    let g = editGeoRef.current.get(mesh.uuid)
+    if (!g) {
+      g = buildEditGeo(mesh)
+      editGeoRef.current.set(mesh.uuid, g)
+    }
+    return g
+  }
+
+  const editMesh: THREE.Mesh | null = useMemo(() => {
+    if (!editMode || !selectedNode) return null
+    const o = nodeMap.get(selectedNode.id)
+    return o && (o as THREE.Mesh).isMesh ? (o as THREE.Mesh) : null
+  }, [editMode, selectedNode, nodeMap])
+
+  // Leaving edit mode if the active mesh goes away (deselect/reload).
+  useEffect(() => {
+    if (editMode && !editMesh) {
+      setEditMode(false)
+      setEditSel({ vertex: [], edge: [], face: [] })
+      setEditGeo(null)
+    }
+  }, [editMesh, editMode])
+
+  /** Tab — enter/leave edit mode on the selected mesh node. */
+  const toggleEditMode = () => {
+    if (editMode) {
+      setEditMode(false)
+      setEditSel({ vertex: [], edge: [], face: [] })
+      setEditGeo(null)
+      setCloudMsg('EDIT MODE OFF')
+      return
+    }
+    const o = selectedNode ? nodeMap.get(selectedNode.id) : null
+    const mesh = o && (o as THREE.Mesh).isMesh ? (o as THREE.Mesh) : null
+    if (!mesh) {
+      setCloudMsg('SELECT A MESH NODE FIRST')
+      return
+    }
+    const g = geoForMesh(mesh)
+    setEditGeo(g)
+    setEditSel({ vertex: [], edge: [], face: [] })
+    setEditSelMode('face')
+    setEditCounts({ v: g.posCount, e: ensureEdges(g).length, f: g.triCount })
+    setEditMode(true)
+    setCloudMsg('EDIT MODE — 1/2/3 ELEMENT · G/R/S MOVE · TAB DONE')
+  }
+
+  /** EditPicker result — toggle ids into the active element selection. */
+  const handleEditPick = (ids: number[] | null, additive: boolean) => {
+    if (!editGeo) return
+    setEditSel((prev) => {
+      const cur = [...prev[editSelMode]]
+      if (!ids || ids.length === 0) {
+        return additive ? prev : { ...prev, [editSelMode]: [] }
+      }
+      if (!additive) return { ...prev, [editSelMode]: ids }
+      const set = new Set(cur)
+      for (const i of ids) {
+        if (set.has(i)) set.delete(i)
+        else set.add(i)
+      }
+      return { ...prev, [editSelMode]: [...set] }
+    })
+  }
+
+  /** Unique vertex indices covered by the active element selection. */
+  const editVertIdx = useMemo(() => {
+    if (!editGeo) return [] as number[]
+    const ids = editSel[editSelMode]
+    const set = new Set<number>()
+    if (editSelMode === 'vertex') {
+      ids.forEach((i) => set.add(i))
+    } else if (editSelMode === 'face') {
+      ids.forEach((f) => {
+        const [a, b, c] = faceVerts(editGeo, f)
+        set.add(a)
+        set.add(b)
+        set.add(c)
+      })
+    } else {
+      const edges = ensureEdges(editGeo)
+      ids.forEach((ei) => {
+        const e = edges[ei]
+        if (e) {
+          set.add(e[0])
+          set.add(e[1])
+        }
+      })
+    }
+    return [...set]
+  }, [editGeo, editSel, editSelMode])
 
   /* ---------------- Blender-style modal transform (G/R/S) ---------------- */
 
@@ -1961,6 +2507,15 @@ export function StudioMock({
     mode: 'translate' | 'rotate' | 'scale'
     obj: THREE.Object3D
     nodeName: string
+    // Edit-mode element transform state (mutates geometry positions).
+    edit?: {
+      mesh: THREE.Mesh
+      geo: EditGeo
+      vertIdx: number[]
+      start: Float32Array // 3 floats per vert, mesh-local
+      centroid: THREE.Vector3 // mesh-local
+      planePoint: THREE.Vector3 // world-space plane anchor (selection centre)
+    }
     // World-space anchors captured at grab time.
     startWorldPos: THREE.Vector3
     startWorldQuat: THREE.Quaternion
@@ -1992,6 +2547,28 @@ export function StudioMock({
     modalRef.current = null
     setModalMode(null)
     if (!m) return
+    if (m.edit) {
+      if (commit) {
+        const g = m.edit.mesh.geometry
+        g.computeVertexNormals()
+        g.computeBoundingSphere()
+        g.computeBoundingBox()
+        setCloudMsg(
+          `${m.mode.toUpperCase()} APPLIED — ${m.edit.vertIdx.length} VERTS`,
+        )
+      } else {
+        const { geo, vertIdx, start } = m.edit
+        const arr = geo.pos.array as Float32Array
+        vertIdx.forEach((vi, k) => {
+          arr[vi * 3] = start[k * 3]
+          arr[vi * 3 + 1] = start[k * 3 + 1]
+          arr[vi * 3 + 2] = start[k * 3 + 2]
+        })
+        geo.pos.needsUpdate = true
+        setCloudMsg('TRANSFORM CANCELLED')
+      }
+      return
+    }
     if (commit) {
       setNodeTransform(m.nodeName, nodeTransformOf(m.obj))
       setCloudMsg(`${m.mode.toUpperCase()} APPLIED — ${m.nodeName.toUpperCase()}`)
@@ -2003,16 +2580,78 @@ export function StudioMock({
     }
   }
 
-  /** G/R/S — enter modal transform on the selected node. */
+  /** G/R/S — enter modal transform on the selected node (or selected
+   *  mesh elements while in edit mode). */
   const startModalTransform = (mode: 'translate' | 'rotate' | 'scale') => {
     if (!selectedNode) {
       setCloudMsg('SELECT A NODE FIRST')
       return
     }
-    const obj = nodeMap.get(selectedNode.id)
     const cam = camApi.current?.camera
     const canvas = mockRef.current?.querySelector('canvas')
-    if (!obj || !cam || !canvas) return
+    if (!cam || !canvas) return
+
+    // Edit mode: transform the selected vertices/edges/faces instead.
+    if (editMode) {
+      if (!editMesh || !editGeo || editVertIdx.length === 0) {
+        setCloudMsg('SELECT ELEMENTS FIRST (1/2/3)')
+        return
+      }
+      const arr = editGeo.pos.array as ArrayLike<number>
+      const start = new Float32Array(editVertIdx.length * 3)
+      const centroid = new THREE.Vector3()
+      editVertIdx.forEach((vi, k) => {
+        const x = arr[vi * 3]
+        const y = arr[vi * 3 + 1]
+        const z = arr[vi * 3 + 2]
+        start[k * 3] = x
+        start[k * 3 + 1] = y
+        start[k * 3 + 2] = z
+        centroid.x += x
+        centroid.y += y
+        centroid.z += z
+      })
+      centroid.divideScalar(editVertIdx.length)
+      const planePoint = editMesh.localToWorld(centroid.clone())
+      const wp = planePoint.clone()
+      const wq = new THREE.Quaternion()
+      editMesh.getWorldQuaternion(wq)
+      const n = new THREE.Vector3()
+      cam.getWorldDirection(n)
+      modalRef.current = {
+        mode,
+        obj: editMesh,
+        nodeName: selectedNode.name,
+        edit: {
+          mesh: editMesh,
+          geo: editGeo,
+          vertIdx: editVertIdx,
+          start,
+          centroid,
+          planePoint,
+        },
+        startWorldPos: wp,
+        startWorldQuat: wq,
+        startLocalPos: editMesh.position.clone(),
+        startLocalQuat: editMesh.quaternion.clone(),
+        startScale: editMesh.scale.clone(),
+        planeN: n,
+        hit0: null,
+        accumAngle: 0,
+        accumDY: 0,
+        lastX: 0,
+        lastY: 0,
+      }
+      setModalMode(mode)
+      setCloudMsg(
+        `${mode.toUpperCase()} ELEMENTS — MOVE MOUSE · LMB OK · RMB/ESC CANCEL`,
+      )
+      attachModalListeners(canvas)
+      return
+    }
+
+    const obj = nodeMap.get(selectedNode.id)
+    if (!obj) return
 
     const wp = new THREE.Vector3()
     obj.getWorldPosition(wp)
@@ -2041,7 +2680,11 @@ export function StudioMock({
     setCloudMsg(
       `${mode.toUpperCase()} — MOVE MOUSE · LMB CONFIRM · RMB/ESC CANCEL`,
     )
+    attachModalListeners(canvas)
+  }
 
+  /** Pointer listeners shared by object- and element-level modal transforms. */
+  const attachModalListeners = (canvas: HTMLCanvasElement) => {
     const ray = new THREE.Raycaster()
     const onMove = (e: PointerEvent) => {
       const m = modalRef.current
@@ -2056,15 +2699,37 @@ export function StudioMock({
         const hit = new THREE.Vector3()
         const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(
           m.planeN,
-          m.startWorldPos,
+          m.edit ? m.edit.planePoint : m.startWorldPos,
         )
         if (!ray.ray.intersectPlane(plane, hit)) return
         if (!m.hit0) m.hit0 = hit.clone()
-        const target = m.startWorldPos
-          .clone()
-          .add(hit.clone().sub(m.hit0))
-        if (m.obj.parent) m.obj.parent.worldToLocal(target)
-        m.obj.position.copy(target)
+        if (m.edit) {
+          // World-space drag delta → mesh-local via worldToLocal on both ends
+          // (translation cancels, rotation+scale of the delta survive).
+          const mesh = m.edit.mesh
+          mesh.updateMatrixWorld()
+          const a = mesh.worldToLocal(m.hit0.clone())
+          const b = mesh.worldToLocal(hit.clone())
+          const dx = b.x - a.x
+          const dy = b.y - a.y
+          const dz = b.z - a.z
+          const arr = m.edit.geo.pos.array as Float32Array
+          const { vertIdx, start } = m.edit
+          for (let k = 0; k < vertIdx.length; k++) {
+            const vi = vertIdx[k] * 3
+            const si = k * 3
+            arr[vi] = start[si] + dx
+            arr[vi + 1] = start[si + 1] + dy
+            arr[vi + 2] = start[si + 2] + dz
+          }
+          m.edit.geo.pos.needsUpdate = true
+        } else {
+          const target = m.startWorldPos
+            .clone()
+            .add(hit.clone().sub(m.hit0))
+          if (m.obj.parent) m.obj.parent.worldToLocal(target)
+          m.obj.position.copy(target)
+        }
       } else if (m.mode === 'rotate') {
         const dx = e.clientX - m.lastX
         m.lastX = e.clientX
@@ -2072,18 +2737,58 @@ export function StudioMock({
         const axis = new THREE.Vector3()
         c.getWorldDirection(axis)
         const qd = new THREE.Quaternion().setFromAxisAngle(axis, m.accumAngle)
-        const worldQ = qd.multiply(m.startWorldQuat)
-        const parentQ = new THREE.Quaternion()
-        if (m.obj.parent) m.obj.parent.getWorldQuaternion(parentQ)
-        else parentQ.identity()
-        m.obj.quaternion.copy(parentQ.invert().multiply(worldQ))
+        if (m.edit) {
+          // Rotate selected verts about their centroid. The accumulated
+          // view-axis delta is conjugated into mesh-local space:
+          // qLocal = W⁻¹ · qDelta · W (W = mesh world rotation).
+          const mesh = m.edit.mesh
+          const wq = new THREE.Quaternion()
+          mesh.getWorldQuaternion(wq)
+          const qLocal = wq.clone().invert().multiply(qd).multiply(wq)
+          const arr = m.edit.geo.pos.array as Float32Array
+          const { vertIdx, start, centroid } = m.edit
+          const v = new THREE.Vector3()
+          for (let k = 0; k < vertIdx.length; k++) {
+            const vi = vertIdx[k] * 3
+            const si = k * 3
+            v.set(
+              start[si] - centroid.x,
+              start[si + 1] - centroid.y,
+              start[si + 2] - centroid.z,
+            )
+            v.applyQuaternion(qLocal)
+            arr[vi] = centroid.x + v.x
+            arr[vi + 1] = centroid.y + v.y
+            arr[vi + 2] = centroid.z + v.z
+          }
+          m.edit.geo.pos.needsUpdate = true
+        } else {
+          const worldQ = qd.multiply(m.startWorldQuat)
+          const parentQ = new THREE.Quaternion()
+          if (m.obj.parent) m.obj.parent.getWorldQuaternion(parentQ)
+          else parentQ.identity()
+          m.obj.quaternion.copy(parentQ.invert().multiply(worldQ))
+        }
       } else {
         const dy = e.clientY - m.lastY
         m.lastY = e.clientY
         m.accumDY += dy
         // Mouse up (negative dy) scales up — Blender convention.
         const f = Math.min(20, Math.max(0.05, 1 - m.accumDY * 0.004))
-        m.obj.scale.copy(m.startScale.clone().multiplyScalar(f))
+        if (m.edit) {
+          const arr = m.edit.geo.pos.array as Float32Array
+          const { vertIdx, start, centroid } = m.edit
+          for (let k = 0; k < vertIdx.length; k++) {
+            const vi = vertIdx[k] * 3
+            const si = k * 3
+            arr[vi] = centroid.x + (start[si] - centroid.x) * f
+            arr[vi + 1] = centroid.y + (start[si + 1] - centroid.y) * f
+            arr[vi + 2] = centroid.z + (start[si + 2] - centroid.z) * f
+          }
+          m.edit.geo.pos.needsUpdate = true
+        } else {
+          m.obj.scale.copy(m.startScale.clone().multiplyScalar(f))
+        }
       }
     }
     const onDown = (e: PointerEvent) => {
@@ -2316,11 +3021,21 @@ export function StudioMock({
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
-      // Blender Esc cancels the active modal transform first.
+      // Blender Tab toggles edit mode on the selected mesh.
+      if (e.key === 'Tab') {
+        e.preventDefault()
+        hotkeysRef.current.edit?.()
+        return
+      }
+      // Blender Esc cancels the active modal transform first, then clears
+      // the edit-mode element selection.
       if (e.key === 'Escape') {
         if (modalRef.current) {
           e.preventDefault()
           hotkeysRef.current.cancel?.()
+        } else if (editMode) {
+          e.preventDefault()
+          setEditSel((s) => ({ ...s, [editSelMode]: [] }))
         }
         return
       }
@@ -2333,11 +3048,20 @@ export function StudioMock({
           if (onSaveRequest) onSaveRequest()
           else exportConfig()
         }
-        // Blender Ctrl+Num1 = back view; Ctrl+F12 = render (F12 alone is
-        // captured by devtools before the page sees it).
+        // Blender numpad views; Ctrl+digit variants keep working in edit
+        // mode where plain digits select element types.
         else if (e.key === '1') { e.preventDefault(); setView('BACK') }
+        else if (e.key === '3') { e.preventDefault(); setView('RIGHT') }
+        else if (e.key === '7') { e.preventDefault(); setView('TOP') }
+        else if (e.key === '0') { e.preventDefault(); setView('¾ VIEW') }
         else if (k === 'f12') { e.preventDefault(); hotkeysRef.current.render?.() }
         return
+      }
+      // Edit mode: 1/2/3 switch vertex/edge/face selection (Blender parity).
+      if (editMode) {
+        if (e.key === '1') { e.preventDefault(); setEditSelMode('vertex'); return }
+        if (e.key === '2') { e.preventDefault(); setEditSelMode('edge'); return }
+        if (e.key === '3') { e.preventDefault(); setEditSelMode('face'); return }
       }
       if (e.key === 'f' || e.key === 'F') setView('¾ VIEW')
       // Blender numpad '.' frames the selection/scene.
@@ -2366,7 +3090,7 @@ export function StudioMock({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [undo, redo, reset, setView, onSaveRequest, readOnly])
+  }, [undo, redo, reset, setView, onSaveRequest, readOnly, editMode, editSelMode])
 
   // Side panels slide in via IntersectionObserver (Lenis-safe)
   useEffect(() => {
@@ -2502,23 +3226,14 @@ export function StudioMock({
     return list.slice(0, 6)
   }, [assetBrowser, assetQuery])
 
-  /* ---------------- Hi-res render / recording / keyframe animation ---------------- */
+  /* ---------------- Render image / render animation ---------------- */
 
   const renderApi = useRef<RenderApi | null>(null)
-  const [resIdx, setResIdx] = useState(1)
   const [renderingHi, setRenderingHi] = useState(false)
   const [renderProgress, setRenderProgress] = useState<{
     done: number
     total: number
   } | null>(null)
-
-  /** Output presets by long edge; aspect follows the current viewport. */
-  const RES_PRESETS = [
-    { label: 'HD', long: 1920 },
-    { label: '2K', long: 2560 },
-    { label: '4K', long: 3840 },
-    { label: '8K', long: 7680 },
-  ] as const
 
   const downloadBlob = (blob: Blob, name: string) => {
     const url = URL.createObjectURL(blob)
@@ -2529,17 +3244,30 @@ export function StudioMock({
     URL.revokeObjectURL(url)
   }
 
-  // All renders (manual + queue) serialize through this lock so two jobs
-  // never fight over the WebGL framebuffer state at once.
+  // All renders serialize through this lock so two jobs never fight over
+  // the WebGL framebuffer state at once.
   const renderLock = useRef<Promise<unknown>>(Promise.resolve())
 
+  /** Output dims for a long-edge preset, aspect follows the viewport. */
+  const outDims = (longEdge: number): readonly [number, number] => {
+    const canvas = mockRef.current?.querySelector('canvas')
+    const aspect = (canvas?.clientWidth || 800) / (canvas?.clientHeight || 600)
+    let w = longEdge
+    let h = Math.round(longEdge / aspect)
+    if (h > longEdge) {
+      h = longEdge
+      w = Math.round(longEdge * aspect)
+    }
+    return [w - (w % 2), h - (h % 2)]
+  }
+
   const renderOnce = (
-    idx: number,
+    longEdge: number,
+    format: RenderFormat,
     onProgress?: (done: number, total: number) => void,
   ): Promise<{
     blob: Blob
     name: string
-    label: string
     w: number
     h: number
     tiled: boolean
@@ -2548,33 +3276,22 @@ export function StudioMock({
       const api = renderApi.current
       if (!api) return null
       const canvas = mockRef.current?.querySelector('canvas')
-      const cw = canvas?.clientWidth || 800
-      const ch = canvas?.clientHeight || 600
-      const aspect = cw / ch
-      const preset = RES_PRESETS[idx]
-      const longEdge: number = preset.long
-      let outW = longEdge
-      let outH = Math.round(longEdge / aspect)
-      if (outH > longEdge) {
-        outH = longEdge
-        outW = Math.round(longEdge * aspect)
-      }
-      outW -= outW % 2
-      outH -= outH % 2
+      const [outW, outH] = outDims(longEdge)
       // Above ~6 MP, render in tiles so the GPU never holds one huge buffer.
       const tiled = outW * outH > 6_000_000
+      const ext = format === 'jpeg' ? 'jpg' : 'png'
       const blob = tiled
         ? await api.renderTiled({
             width: outW,
             height: outH,
+            format,
             onProgress,
           })
-        : await api.render(outW / (canvas?.width || outW))
+        : await api.render(outW / (canvas?.width || outW), format)
       if (!blob) return null
       return {
         blob,
-        name: `vexora-${preset.label.toLowerCase()}-${outW}x${outH}.png`,
-        label: preset.label,
+        name: `vexora-${longEdge >= 3840 ? '4k+' : longEdge >= 2560 ? '2k' : '1k'}-${outW}x${outH}.${ext}`,
         w: outW,
         h: outH,
         tiled,
@@ -2584,12 +3301,30 @@ export function StudioMock({
     return run
   }
 
-  const exportPngHiRes = async () => {
+  /** RENDER IMAGE options — PNG 2K/4K/8K, JPG 1K/2K/4K/8K. */
+  const IMAGE_RENDERS = [
+    { label: 'PNG 2K', fmt: 'png' as const, long: 2560 },
+    { label: 'PNG 4K', fmt: 'png' as const, long: 3840 },
+    { label: 'PNG 8K', fmt: 'png' as const, long: 7680 },
+    { label: 'JPG 1K', fmt: 'jpeg' as const, long: 1920 },
+    { label: 'JPG 2K', fmt: 'jpeg' as const, long: 2560 },
+    { label: 'JPG 4K', fmt: 'jpeg' as const, long: 3840 },
+    { label: 'JPG 8K', fmt: 'jpeg' as const, long: 7680 },
+  ]
+
+  /** RENDER ANIMATION options — MP4 at 2K/4K/8K buffer resolution. */
+  const ANIM_RENDERS = [
+    { label: 'MP4 2K', long: 2560 },
+    { label: 'MP4 4K', long: 3840 },
+    { label: 'MP4 8K', long: 7680 },
+  ]
+
+  const renderImage = async (fmt: RenderFormat, longEdge: number) => {
     if (renderingHi) return
     setRenderingHi(true)
     setRenderProgress(null)
     try {
-      const r = await renderOnce(resIdx, (done, total) =>
+      const r = await renderOnce(longEdge, fmt, (done, total) =>
         setRenderProgress({ done, total }),
       )
       if (!r) {
@@ -2598,7 +3333,7 @@ export function StudioMock({
       }
       downloadBlob(r.blob, r.name)
       setCloudMsg(
-        `RENDER EXPORTED ${r.label} · ${r.w}×${r.h}${r.tiled ? ' · TILED' : ''}`,
+        `RENDER EXPORTED ${r.w}×${r.h} ${fmt === 'jpeg' ? 'JPG' : 'PNG'}${r.tiled ? ' · TILED' : ''}`,
       )
     } finally {
       setRenderingHi(false)
@@ -2606,72 +3341,42 @@ export function StudioMock({
     }
   }
 
-  /* ---------------- Background render queue ---------------- */
-
-  interface RenderJob {
-    id: number
-    name: string
-    res: number
-    status: 'queued' | 'running' | 'done' | 'error'
-    detail?: string
-  }
-  const [renderJobs, setRenderJobs] = useState<RenderJob[]>([])
-  const [queueOpen, setQueueOpen] = useState(false)
-  const jobsRef = useRef<RenderJob[]>([])
-  const pumping = useRef(false)
-  useEffect(() => {
-    jobsRef.current = renderJobs
-  }, [renderJobs])
-
-  const patchJob = (id: number, p: Partial<RenderJob>) =>
-    setRenderJobs((js) => js.map((j) => (j.id === id ? { ...j, ...p } : j)))
-
-  const pumpQueue = async () => {
-    if (pumping.current) return
-    pumping.current = true
-    try {
-      for (;;) {
-        const job = jobsRef.current.find((j) => j.status === 'queued')
-        if (!job) break
-        patchJob(job.id, { status: 'running' })
-        const r = await renderOnce(job.res)
-        if (r) {
-          downloadBlob(r.blob, r.name)
-          patchJob(job.id, {
-            status: 'done',
-            detail: `${r.w}×${r.h}${r.tiled ? ' tiled' : ''}`,
-          })
-        } else {
-          patchJob(job.id, { status: 'error', detail: 'FAILED' })
-        }
-      }
-    } finally {
-      pumping.current = false
+  /** RENDER ANIMATION — records the keyframe take (or a 6s turntable when
+   *  no keys exist) at the chosen buffer resolution. */
+  const renderAnimation = (longEdge: number) => {
+    const canvas = mockRef.current?.querySelector('canvas')
+    if (!canvas || typeof MediaRecorder === 'undefined') {
+      setCloudMsg('RECORDER UNAVAILABLE')
+      return
     }
-  }
-
-  /** Enqueue the current view at the selected resolution. */
-  const enqueueRender = () => {
-    const preset = RES_PRESETS[resIdx]
-    const id = Date.now() + Math.floor(Math.random() * 1000)
-    setRenderJobs((js) => [
-      ...js.slice(-15),
-      {
-        id,
-        name: `${preset.label} · ${String(view).replace('¾ VIEW', '3/4')}`,
-        res: resIdx,
-        status: 'queued',
-      },
-    ])
-    setQueueOpen(true)
-    void pumpQueue()
+    if (recording || renderingHi) return
+    const hasKeys = Object.values(keyframes).some((k) => k.length > 0)
+    const [w, h] = outDims(longEdge)
+    renderApi.current?.setSize(w, h)
+    try {
+      if (hasKeys && !animRef.current.playing) toggleAnim()
+      startRecording({
+        seconds: hasKeys ? Math.ceil(animRef.current.duration) : 6,
+        autoRotate: !hasKeys,
+        tag: `${longEdge >= 3840 ? '4k' : longEdge >= 2560 ? '2k' : '1k'}-${w}x${h}`,
+        afterStop: () => renderApi.current?.restoreSize(),
+      })
+    } catch {
+      renderApi.current?.restoreSize()
+      setCloudMsg('RECORD FAILED')
+    }
   }
 
   // Recording is parameterized: turntable (auto-orbit, fixed 6s) or a
   // custom take (e.g. keyframe animation) of arbitrary length.
   const recOpts = useRef<{ seconds: number; autoRotate: boolean; restoreAuto: boolean } | null>(null)
 
-  const startRecording = (opts: { seconds: number; autoRotate?: boolean }) => {
+  const startRecording = (opts: {
+    seconds: number
+    autoRotate?: boolean
+    tag?: string
+    afterStop?: () => void
+  }) => {
     const canvas = mockRef.current?.querySelector('canvas')
     if (!canvas || typeof MediaRecorder === 'undefined') {
       setCloudMsg('RECORDER UNAVAILABLE')
@@ -2679,6 +3384,8 @@ export function StudioMock({
     }
     const restoreAuto = autoRotate
     if (opts.autoRotate) setAutoRotate(true)
+    // Editor-only helpers (grid, gizmo, edit overlays) never appear in video.
+    renderApi.current?.setHelpersVisible(false)
     const stream = canvas.captureStream(30)
     const mime = [
       'video/mp4;codecs=avc1.640028',
@@ -2702,12 +3409,14 @@ export function StudioMock({
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
-      a.download = `vexora-${Date.now()}.${isMp4 ? 'mp4' : 'webm'}`
+      a.download = `vexora-${opts.tag ? `${opts.tag}-` : ''}${Date.now()}.${isMp4 ? 'mp4' : 'webm'}`
       a.click()
       URL.revokeObjectURL(url)
       stream.getTracks().forEach((t) => t.stop())
       setRecording(false)
       if (restoreAuto) setAutoRotate(false)
+      renderApi.current?.setHelpersVisible(true)
+      opts.afterStop?.()
       setCloudMsg(isMp4 ? 'MP4 EXPORTED' : 'VIDEO EXPORTED (WEBM)')
     }
     rec.start()
@@ -2922,6 +3631,7 @@ export function StudioMock({
           ? startModalTransform('scale')
           : setGizmoMode('scale'),
       cancel: () => endModal(false),
+      edit: () => toggleEditMode(),
       front: () => setView('FRONT'),
       back: () => setView('BACK'),
       right: () => setView('RIGHT'),
@@ -2935,7 +3645,7 @@ export function StudioMock({
       del: () => {
         if (selectedNode) toggleNodeVisible(selectedNode)
       },
-      render: () => void exportPngHiRes(),
+      render: () => void renderImage('png', 3840),
     }
   })
 
@@ -3167,6 +3877,7 @@ export function StudioMock({
                         color="#111311"
                       />
                     )}
+                    {!readOnly && <EditorGrid />}
                     <CameraRig view={view} />
                     <CameraBridge api={camApi} />
                     <BatchRenderer job={batchJob} />
@@ -3178,14 +3889,33 @@ export function StudioMock({
                       nodeById={nodeByIdRef}
                       onPick={handleViewportPick}
                     />
+                    {!readOnly && editMode && editMesh && editGeo && (
+                      <>
+                        <EditPicker
+                          active={!modalMode}
+                          mesh={editMesh}
+                          geo={editGeo}
+                          mode={editSelMode}
+                          modalActive={!!modalMode}
+                          onElement={handleEditPick}
+                        />
+                        <EditOverlay
+                          geo={editGeo}
+                          mode={editSelMode}
+                          ids={editSel[editSelMode]}
+                        />
+                      </>
+                    )}
                     {!readOnly && (
                       <>
                         <SceneGizmo
-                          object={modalMode ? null : gizmoObject}
+                          object={modalMode || editMode ? null : gizmoObject}
                           mode={gizmoMode}
                           onDragEnd={commitGizmo}
                         />
-                        <SelectionHighlight object={gizmoObject} />
+                        <SelectionHighlight
+                          object={editMode ? null : gizmoObject}
+                        />
                       </>
                     )}
                     <OrbitControls
@@ -3248,7 +3978,9 @@ export function StudioMock({
                   <span className="viewport-hints mono">
                     {modalMode
                       ? `${modalMode.toUpperCase()} — MOVE MOUSE · LMB OK · RMB/ESC CANCEL`
-                      : 'G/R/S TRANSFORM · 1/3/7/0 VIEWS · L-DRAG ORBIT · R-DRAG PAN'}
+                      : editMode
+                        ? 'EDIT MODE · 1/2/3 ELEMENT · SHIFT+CLICK MULTI · G/R/S MOVE · TAB DONE'
+                        : 'G/R/S TRANSFORM · TAB EDIT · 1/3/7/0 VIEWS · L-DRAG ORBIT'}
                   </span>
                   <span className="viewport-tag tag-perf mono" ref={fpsRef}>
                     — FPS
@@ -3268,7 +4000,39 @@ export function StudioMock({
               <p className="panel-label mono">
                 {selectedNode ? `OBJECT / ${selectedNode.name.toUpperCase()}` : 'MATERIAL / SCENE'}
               </p>
-              {selectedNode && selT && (
+              {editMode && editGeo && (
+                <details className="mat-sec" open>
+                  <summary className="panel-label mono mat-sum">
+                    EDIT MODE · {editMesh ? editMesh.name.toUpperCase() : ''}
+                  </summary>
+                  <div className="gizmo-modes mono">
+                    {(
+                      [
+                        ['vertex', 'VERTS'],
+                        ['edge', 'EDGES'],
+                        ['face', 'FACES'],
+                      ] as [EditSelMode, string][]
+                    ).map(([m, label]) => (
+                      <button
+                        key={m}
+                        className={`cam-btn mono ${editSelMode === m ? 'active' : ''}`}
+                        onClick={() => setEditSelMode(m)}
+                        title={`${label} select — key ${m === 'vertex' ? 1 : m === 'edge' ? 2 : 3}`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="mono preset-empty edit-stats">
+                    {editCounts.v.toLocaleString()} V · {editCounts.e.toLocaleString()} E ·{' '}
+                    {editCounts.f.toLocaleString()} F — {editSel[editSelMode].length} SELECTED
+                  </p>
+                  <button className="panel-item mono" onClick={toggleEditMode}>
+                    DONE EDIT [TAB]
+                  </button>
+                </details>
+              )}
+              {selectedNode && selT && !editMode && (
                 <>
                   <div className="gizmo-modes mono">
                     {(['translate', 'rotate', 'scale'] as const).map((m) => (
@@ -3901,69 +4665,57 @@ export function StudioMock({
               </button>
               {!readOnly && (
                 <>
+                  <span className="render-dd">
+                    <button
+                      className="cam-btn mono accent"
+                      disabled={renderingHi}
+                      title="Render still image — tiled automatically at 4K/8K"
+                    >
+                      {renderingHi
+                        ? renderProgress
+                          ? `RENDER ${renderProgress.done}/${renderProgress.total}`
+                          : 'RENDERING…'
+                        : 'RENDER IMAGE ▾'}
+                    </button>
+                    <span className="render-dd-menu mono">
+                      {IMAGE_RENDERS.map((o) => (
+                        <button
+                          key={o.label}
+                          className="render-dd-item"
+                          onClick={() => void renderImage(o.fmt, o.long)}
+                        >
+                          {o.label}
+                        </button>
+                      ))}
+                    </span>
+                  </span>
+                  <span className="render-dd">
+                    <button
+                      className="cam-btn mono accent"
+                      disabled={recording}
+                      title="Render animation to MP4 — keyframes if set, else turntable"
+                    >
+                      {recording ? '■ STOP' : 'RENDER ANIMATION ▾'}
+                    </button>
+                    <span className="render-dd-menu mono">
+                      {ANIM_RENDERS.map((o) => (
+                        <button
+                          key={o.label}
+                          className="render-dd-item"
+                          onClick={() => renderAnimation(o.long)}
+                        >
+                          {o.label}
+                        </button>
+                      ))}
+                    </span>
+                  </span>
                   <button
-                    className="cam-btn mono accent"
-                    onClick={() => void exportPngHiRes()}
-                    disabled={renderingHi}
-                    title={`Render → ${RES_PRESETS[resIdx].label} PNG (large sizes tile automatically)`}
+                    className={`cam-btn mono ${timelineOpen ? 'active' : ''}`}
+                    onClick={() => setTimelineOpen((o) => !o)}
+                    title="Animation timeline"
                   >
-                    {renderingHi
-                      ? renderProgress
-                        ? `RENDER ${renderProgress.done}/${renderProgress.total}`
-                        : 'RENDERING…'
-                      : `PNG ${RES_PRESETS[resIdx].label}`}
+                    TIMELINE
                   </button>
-                  <button
-                    className="cam-btn mono"
-                    onClick={() =>
-                      setResIdx((i) => (i + 1) % RES_PRESETS.length)
-                    }
-                    title="Cycle output resolution — 4K/8K render in tiles"
-                  >
-                    {RES_PRESETS[resIdx].label}⇄
-                  </button>
-                  <button className="cam-btn mono" onClick={() => setViewsOpen(true)}>
-                    VIEWS
-                  </button>
-                  <button
-                    className="cam-btn mono"
-                    onClick={runBatchRender}
-                    disabled={rendering}
-                  >
-                    {rendering ? 'RENDERING…' : 'BATCH'}
-                  </button>
-                  <button
-                    className="cam-btn mono accent"
-                    onClick={toggleTurntable}
-                  >
-                    {recording ? '■ STOP' : 'TURNTABLE'}
-                  </button>
-                  {!readOnly && (
-                    <>
-                      <button
-                        className={`cam-btn mono ${timelineOpen ? 'active' : ''}`}
-                        onClick={() => setTimelineOpen((o) => !o)}
-                        title="Turntable timeline"
-                      >
-                        TIMELINE
-                      </button>
-                      <button
-                        className="cam-btn mono accent"
-                        onClick={enqueueRender}
-                        disabled={renderingHi}
-                        title="Queue current view at selected resolution — renders in background"
-                      >
-                        + QUEUE
-                      </button>
-                      <button
-                        className={`cam-btn mono ${queueOpen ? 'active' : ''}`}
-                        onClick={() => setQueueOpen((o) => !o)}
-                        title="Render queue"
-                      >
-                        QUEUE{renderJobs.some((j) => j.status === 'queued' || j.status === 'running') ? ' ●' : ''}
-                      </button>
-                    </>
-                  )}
                 </>
               )}
               </span>
@@ -4121,38 +4873,6 @@ export function StudioMock({
                   </button>
                 </>
               )}
-            </div>
-          )}
-          {queueOpen && !readOnly && (
-            <div className="mock-timeline mono mock-queue">
-              <span className="tl-label">RENDER QUEUE</span>
-              <div className="rq-jobs">
-                {renderJobs.length === 0 && (
-                  <span className="tl-time">EMPTY — QUEUE A VIEW</span>
-                )}
-                {renderJobs.map((j) => (
-                  <span key={j.id} className={`rq-job rq-${j.status}`}>
-                    {j.name} ·{' '}
-                    {j.status === 'running'
-                      ? 'RENDERING'
-                      : j.status === 'done'
-                        ? 'DONE'
-                        : j.status === 'error'
-                          ? 'ERROR'
-                          : 'QUEUED'}
-                    {j.detail ? ` ${j.detail}` : ''}
-                  </span>
-                ))}
-              </div>
-              <button
-                className="cam-btn mono"
-                onClick={() => setRenderJobs([])}
-                disabled={renderJobs.some(
-                  (j) => j.status === 'queued' || j.status === 'running',
-                )}
-              >
-                CLEAR
-              </button>
             </div>
           )}
         </div>
