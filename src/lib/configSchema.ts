@@ -15,6 +15,7 @@ const isAllowedModelUrl = (u: string) =>
   (u.startsWith('/') && !u.startsWith('//')) ||
   u.startsWith('blob:') ||
   u.startsWith('asset:') ||
+  u.startsWith('https://raw.githubusercontent.com/KhronosGroup/') ||
   (SUPABASE_ORIGIN !== '' && u.startsWith(`${SUPABASE_ORIGIN}/storage/`))
 
 export const configSchema = z.object({

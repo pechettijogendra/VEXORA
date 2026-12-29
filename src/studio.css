@@ -3003,3 +3003,161 @@
   font-size: 0.55rem;
   color: rgba(165, 214, 111, 0.75);
 }
+
+/* ---------- Deep-dark contrast pass: near-black surfaces, bright edges ---------- */
+.mock {
+  background: #0a0b0d;
+  border-color: rgba(245, 245, 240, 0.32);
+}
+
+.mock-bar {
+  background: #060708;
+}
+
+.mock-panel {
+  background: #101216;
+  border-color: rgba(245, 245, 240, 0.3);
+}
+
+.mock-right {
+  border-left-color: rgba(245, 245, 240, 0.3);
+}
+
+.mock-bottom,
+.mock-timeline {
+  background: #060708;
+  border-top-color: rgba(245, 245, 240, 0.22);
+}
+
+.panel-label {
+  border-bottom-color: rgba(245, 245, 240, 0.2);
+  color: rgba(245, 245, 240, 0.62);
+}
+
+.mock .panel-item {
+  border-left-color: transparent;
+}
+
+.mock .panel-item.active {
+  border-left-color: var(--lime);
+}
+
+.hier-row {
+  border-bottom-color: rgba(245, 245, 240, 0.16);
+}
+
+.hier-name {
+  color: rgba(245, 245, 240, 0.85);
+}
+
+.mock .cam-btn {
+  color: rgba(245, 245, 240, 0.72);
+  border-color: rgba(245, 245, 240, 0.32);
+  background: rgba(245, 245, 240, 0.04);
+}
+
+.mock .cam-btn:hover {
+  color: #f5f5f0;
+  border-color: rgba(245, 245, 240, 0.6);
+  background: rgba(245, 245, 240, 0.09);
+}
+
+.mock .cam-btn.active {
+  color: #111311;
+  background: var(--lime);
+  border-color: var(--lime);
+}
+
+.mock .cam-btn.accent {
+  color: var(--lime);
+  border-color: rgba(165, 214, 111, 0.55);
+  background: rgba(165, 214, 111, 0.07);
+}
+
+.mock .cam-btn:disabled {
+  opacity: 0.45;
+}
+
+.preset-input,
+.mock .transform-axis input,
+.mock .tl-len input {
+  background: #0a0b0d;
+  border-color: rgba(245, 245, 240, 0.3);
+}
+
+.preset-input:focus,
+.mock .transform-axis input:focus {
+  border-color: var(--lime);
+}
+
+.tex-row {
+  background: #0a0b0d;
+  border-color: rgba(245, 245, 240, 0.24);
+}
+
+.asset-cell {
+  background: #14161a;
+  border-color: rgba(245, 245, 240, 0.24);
+}
+
+.asset-cell.active {
+  border-color: var(--lime);
+}
+
+.preset-del {
+  border-color: rgba(245, 245, 240, 0.3);
+}
+
+.edge-tab {
+  border-color: rgba(245, 245, 240, 0.32);
+  color: rgba(245, 245, 240, 0.75);
+}
+
+.edge-tab:hover {
+  border-color: var(--lime);
+  color: var(--lime);
+}
+
+.lib-tab {
+  border-color: rgba(245, 245, 240, 0.3);
+  color: rgba(245, 245, 240, 0.7);
+}
+
+.tl-modes .cam-btn.active,
+.gizmo-modes .cam-btn.active {
+  color: #111311;
+  background: var(--lime);
+  border-color: var(--lime);
+}
+
+.light-color-ctl {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.light-color-ctl input[type='color'] {
+  width: 34px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid rgba(245, 245, 240, 0.3);
+  border-radius: 6px;
+  background: none;
+  cursor: pointer;
+}
+
+.light-auto {
+  font-size: 0.55rem;
+  letter-spacing: 0.14em;
+  color: rgba(245, 245, 240, 0.55);
+  background: none;
+  border: 1px solid rgba(245, 245, 240, 0.25);
+  border-radius: 5px;
+  padding: 3px 7px;
+  cursor: pointer;
+}
+
+.light-auto:hover {
+  color: var(--lime);
+  border-color: var(--lime);
+}

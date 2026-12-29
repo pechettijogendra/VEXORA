@@ -43,12 +43,61 @@ export interface NodeTransform {
   scale: [number, number, number]
 }
 
+/** A tunable studio light: power multiplier, color ('' = preset default), position. */
+export interface LightSpec {
+  power: number
+  color: string
+  pos: [number, number, number]
+}
+
 export interface LightTune {
   key: number
   ambient: number
   keyColor: string
   keyPos: [number, number, number]
   envIntensity: number
+  fill: LightSpec
+  rim: LightSpec
+}
+
+export const DEFAULT_LIGHT_TUNE: LightTune = {
+  key: 1,
+  ambient: 1,
+  keyColor: '#ffffff',
+  keyPos: [4, 6, 4],
+  envIntensity: 0.6,
+  fill: { power: 1, color: '', pos: [-5, 3, -3] },
+  rim: { power: 1, color: '', pos: [-3, 5, -6] },
+}
+
+const isVec3 = (v: unknown): v is [number, number, number] =>
+  Array.isArray(v) &&
+  v.length === 3 &&
+  v.every((n) => typeof n === 'number' && Number.isFinite(n))
+
+const numOr = (v: unknown, d: number) =>
+  typeof v === 'number' && Number.isFinite(v) ? v : d
+
+/** Merge a persisted/partial lightTune over defaults — old configs lack fill/rim. */
+export function cloneLightTune(lt?: Partial<LightTune> | null): LightTune {
+  const d = DEFAULT_LIGHT_TUNE
+  const spec = (
+    s: Partial<LightSpec> | undefined,
+    base: LightSpec,
+  ): LightSpec => ({
+    power: Math.min(4, Math.max(0, numOr(s?.power, base.power))),
+    color: typeof s?.color === 'string' ? s.color : base.color,
+    pos: isVec3(s?.pos) ? [...s.pos] : [...base.pos],
+  })
+  return {
+    key: numOr(lt?.key, d.key),
+    ambient: numOr(lt?.ambient, d.ambient),
+    keyColor: typeof lt?.keyColor === 'string' ? lt.keyColor : d.keyColor,
+    keyPos: isVec3(lt?.keyPos) ? [...lt.keyPos] : [...d.keyPos],
+    envIntensity: numOr(lt?.envIntensity, d.envIntensity),
+    fill: spec(lt?.fill, d.fill),
+    rim: spec(lt?.rim, d.rim),
+  }
 }
 
 /** Everything undo/redo can restore — one snapshot per history step. */
@@ -191,7 +240,7 @@ const snapshot = (s: ConfigState): HistoryState => ({
   envPreset: s.envPreset,
   autoRotate: s.autoRotate,
   showShadows: s.showShadows,
-  lightTune: { ...s.lightTune, keyPos: [...s.lightTune.keyPos] as [number, number, number] },
+  lightTune: cloneLightTune(s.lightTune),
   nodeTransforms: Object.fromEntries(
     Object.entries(s.nodeTransforms).map(([k, v]) => [
       k,
@@ -255,13 +304,7 @@ export const useConfigStore = create<ConfigState>()(
         envPreset: 'CARBON',
         autoRotate: false,
         showShadows: true,
-        lightTune: {
-          key: 1,
-          ambient: 1,
-          keyColor: '#ffffff',
-          keyPos: [4, 6, 4],
-          envIntensity: 0.6,
-        },
+        lightTune: cloneLightTune(),
         nodeTransforms: {},
         hiddenNodes: [],
         materialPresets: [],
@@ -336,7 +379,7 @@ export const useConfigStore = create<ConfigState>()(
               surface: { ...s.surface },
               lighting: s.lighting,
               envPreset: s.envPreset,
-              lightTune: { ...s.lightTune, keyPos: [...s.lightTune.keyPos] as [number, number, number] },
+              lightTune: cloneLightTune(s.lightTune),
             },
           }
           set({ materialPresets: [...s.materialPresets, preset].slice(-24) })
@@ -356,7 +399,7 @@ export const useConfigStore = create<ConfigState>()(
               surface: { ...s.surface },
               lighting: s.lighting,
               envPreset: s.envPreset,
-              lightTune: { ...s.lightTune, keyPos: [...s.lightTune.keyPos] as [number, number, number] },
+              lightTune: cloneLightTune(s.lightTune),
             },
           }
           set({ variants: [...s.variants, variant].slice(-24) })
@@ -370,10 +413,7 @@ export const useConfigStore = create<ConfigState>()(
             surface: { ...look.surface },
             lighting: look.lighting,
             envPreset: look.envPreset,
-            lightTune: {
-              ...look.lightTune,
-              keyPos: [...look.lightTune.keyPos] as [number, number, number],
-            },
+            lightTune: cloneLightTune(look.lightTune),
           }),
 
         setSurface: (patch) =>

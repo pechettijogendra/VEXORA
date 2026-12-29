@@ -24,6 +24,8 @@ import {
   FINISH_PROPS,
   type CameraView,
   type Finish,
+  type LightSpec,
+  type LightTune,
   type NodeTransform,
   type Quality,
   type SurfaceProps,
@@ -128,7 +130,7 @@ function LightRig({
   tune,
 }: {
   preset: LightingPreset
-  tune: { key: number; ambient: number; keyColor: string; keyPos: [number, number, number] }
+  tune: LightTune
 }) {
   const l = LIGHT_RIG[preset]
   return (
@@ -139,8 +141,86 @@ function LightRig({
         intensity={l.key * tune.key}
         color={tune.keyColor}
       />
-      <directionalLight position={[-5, 3, -3]} intensity={l.fill} color="#ffffff" />
-      <directionalLight position={[-3, 5, -6]} intensity={l.rim} color={l.rimColor} />
+      <directionalLight
+        position={tune.fill.pos}
+        intensity={l.fill * tune.fill.power}
+        color={tune.fill.color || '#ffffff'}
+      />
+      <directionalLight
+        position={tune.rim.pos}
+        intensity={l.rim * tune.rim.power}
+        color={tune.rim.color || l.rimColor}
+      />
+    </>
+  )
+}
+
+/** Power / color / XYZ controls for one tunable light (fill or rim). */
+function SpecControls({
+  label,
+  spec,
+  accent,
+  onPatch,
+}: {
+  label: string
+  spec: LightSpec
+  accent: string
+  onPatch: (p: Partial<LightSpec>) => void
+}) {
+  return (
+    <>
+      <label className="slider-row">
+        <span className="mono">
+          {label} {Math.round(spec.power * 100)}%
+        </span>
+        <input
+          type="range"
+          min={0}
+          max={2}
+          step={0.05}
+          value={spec.power}
+          onChange={(e) => onPatch({ power: +e.target.value })}
+        />
+      </label>
+      <label className="slider-row">
+        <span className="mono">{label} COLOR</span>
+        <span className="light-color-ctl">
+          <input
+            type="color"
+            value={spec.color || accent}
+            onChange={(e) => onPatch({ color: e.target.value })}
+          />
+          {spec.color && (
+            <button
+              type="button"
+              className="mono light-auto"
+              onClick={() => onPatch({ color: '' })}
+              title="Reset to preset color"
+            >
+              AUTO
+            </button>
+          )}
+        </span>
+      </label>
+      {(['X', 'Y', 'Z'] as const).map((axis, i) => (
+        <label key={axis} className="slider-row">
+          <span className="mono">
+            {label} {axis} {spec.pos[i].toFixed(0)}
+          </span>
+          <input
+            type="range"
+            min={-8}
+            max={8}
+            step={0.5}
+            value={spec.pos[i]}
+            onChange={(e) => {
+              const pos: [number, number, number] = [...spec.pos]
+              pos[i] = +e.target.value
+              onPatch({ pos })
+            }}
+          />
+        </label>
+      ))}
     </>
   )
 }
@@ -2687,6 +2767,24 @@ export function StudioMock({
                     />
                   </label>
                 ))}
+                <SpecControls
+                  label="FILL"
+                  spec={lightTune.fill}
+                  accent="#ffffff"
+                  onPatch={(p) =>
+                    setLightTune({ fill: { ...lightTune.fill, ...p } })
+                  }
+                />
+                <SpecControls
+                  label="RIM"
+                  spec={lightTune.rim}
+                  accent={
+                    LIGHT_RIG[lighting as LightingPreset]?.rimColor ?? '#ffffff'
+                  }
+                  onPatch={(p) =>
+                    setLightTune({ rim: { ...lightTune.rim, ...p } })
+                  }
+                />
                 <label className="slider-row">
                   <span className="mono">ENV {Math.round(lightTune.envIntensity * 100)}%</span>
                   <input

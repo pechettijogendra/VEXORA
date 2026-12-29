@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { getSharedProject, type Project } from '../lib/db'
 import { ASSETS_BUCKET, getSignedUrl } from '../lib/supabase'
-import { useConfigStore } from '../store/configStore'
+import { useConfigStore, cloneLightTune, type LightTune } from '../store/configStore'
 import { StudioMock } from '../components/StudioMock'
 
 /**
@@ -100,17 +100,7 @@ async function hydrateStore(p: Project) {
     envPreset: typeof cfg.envPreset === 'string' ? cfg.envPreset : 'CARBON',
     autoRotate: cfg.autoRotate === true,
     showShadows: cfg.showShadows !== false,
-    lightTune: {
-      key: typeof lt?.key === 'number' ? lt.key : 1,
-      ambient: typeof lt?.ambient === 'number' ? lt.ambient : 1,
-      keyColor: typeof lt?.keyColor === 'string' ? lt.keyColor : '#ffffff',
-      keyPos:
-        Array.isArray(lt?.keyPos) && lt.keyPos.length === 3
-          ? (lt.keyPos as [number, number, number])
-          : [4, 6, 4],
-      envIntensity:
-        typeof lt?.envIntensity === 'number' ? lt.envIntensity : 0.6,
-    },
+    lightTune: cloneLightTune(lt as Partial<LightTune> | undefined),
     hiddenNodes: Array.isArray(hn) ? (hn as string[]) : [],
     envHdri: typeof cfg.envHdri === 'string' ? cfg.envHdri : null,
     slotTextures:
