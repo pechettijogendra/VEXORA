@@ -43,11 +43,17 @@ export interface NodeTransform {
   scale: [number, number, number]
 }
 
-/** A tunable studio light: power multiplier, color ('' = preset default), position. */
+//** A tunable studio light: power multiplier, color ('' = preset default), position. */
 export interface LightSpec {
   power: number
   color: string
   pos: [number, number, number]
+}
+
+/** One captured transform sample on the animation timeline (seconds). */
+export interface KeyframeSample {
+  t: number
+  tr: NodeTransform
 }
 
 export interface LightTune {
@@ -112,6 +118,8 @@ export interface StudioLight {
   angle: number
   /** Spot edge softness 0–1 (spot only). */
   penumbra: number
+  /** Spot aim point in world space (spot only, default origin). */
+  target?: [number, number, number]
 }
 
 /** Validate a persisted extraLights array — drops malformed entries. */
@@ -138,8 +146,40 @@ export function sanitizeExtraLights(raw: unknown): StudioLight[] {
       pos: [...l.pos] as [number, number, number],
       angle: typeof l.angle === 'number' ? l.angle : 0.7,
       penumbra: typeof l.penumbra === 'number' ? l.penumbra : 0.45,
+      target:
+        Array.isArray(l.target) &&
+        l.target.length === 3 &&
+        l.target.every((n) => typeof n === 'number' && Number.isFinite(n))
+          ? ([...l.target] as [number, number, number])
+          : undefined,
     }))
     .slice(0, 16)
+}
+
+/** Validate a persisted keyframes map — drops malformed samples. */
+export function sanitizeKeyframes(raw: unknown): Record<string, KeyframeSample[]> {
+  if (!raw || typeof raw !== 'object') return {}
+  const out: Record<string, KeyframeSample[]> = {}
+  for (const [id, list] of Object.entries(raw as Record<string, unknown>)) {
+    if (!Array.isArray(list)) continue
+    const clean = list
+      .filter((k): k is KeyframeSample => {
+        if (!k || typeof k !== 'object') return false
+        const o = k as Partial<KeyframeSample>
+        const tr = o.tr as NodeTransform | undefined
+        return (
+          typeof o.t === 'number' &&
+          Number.isFinite(o.t) &&
+          !!tr &&
+          Array.isArray(tr.position) &&
+          Array.isArray(tr.rotation) &&
+          Array.isArray(tr.scale)
+        )
+      })
+      .slice(0, 200)
+    if (clean.length) out[id] = clean
+  }
+  return out
 }
 
 /** Everything undo/redo can restore — one snapshot per history step. */
@@ -250,6 +290,9 @@ interface ConfigState extends ConfigSnapshot {
   extraLights: StudioLight[]
   /** Replace the custom light list in ONE undoable step. */
   setExtraLights: (lights: StudioLight[]) => void
+  /** Per-node transform keyframes, keyed by node id (persisted, not undoable). */
+  keyframes: Record<string, KeyframeSample[]>
+  setKeyframes: (keys: Record<string, KeyframeSample[]>) => void
   /** Patch one light's properties (debounced undo, slider-friendly). */
   updateExtraLight: (id: string, patch: Partial<StudioLight>) => void
   savedViews: SavedView[]
@@ -362,6 +405,7 @@ export const useConfigStore = create<ConfigState>()(
         envHdri: null,
         extraLights: [],
         savedViews: [],
+        keyframes: {},
         extraModels: [],
 
         addExtraModel: (ref, name) => {
@@ -418,6 +462,7 @@ export const useConfigStore = create<ConfigState>()(
         },
         setEnvHdri: (envHdri) => commit({ envHdri }),
         setExtraLights: (extraLights) => commit({ extraLights }),
+        setKeyframes: (keyframes) => set({ keyframes }),
         updateExtraLight: (id, patch) => {
           const next = get().extraLights.map((l) =>
             l.id === id
@@ -425,6 +470,9 @@ export const useConfigStore = create<ConfigState>()(
                   ...l,
                   ...patch,
                   pos: patch.pos ? ([...patch.pos] as [number, number, number]) : l.pos,
+                  target: patch.target
+                    ? ([...patch.target] as [number, number, number])
+                    : l.target,
                 }
               : l,
           )
@@ -567,6 +615,7 @@ export const useConfigStore = create<ConfigState>()(
         extraLights: s.extraLights,
         savedViews: s.savedViews,
         extraModels: s.extraModels,
+        keyframes: s.keyframes,
       }),
     },
   ),
@@ -603,6 +652,7 @@ export function exportConfig() {
     extraLights: s.extraLights,
     savedViews: s.savedViews,
     extraModels: s.extraModels,
+    keyframes: s.keyframes,
     modelUrl: s.modelUrl?.startsWith('blob:') ? null : s.modelUrl,
     exportedAt: new Date().toISOString(),
     schemaVersion: 1,

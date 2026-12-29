@@ -6,6 +6,7 @@ import {
   useConfigStore,
   cloneLightTune,
   sanitizeExtraLights,
+  sanitizeKeyframes,
   type LightTune,
 } from '../store/configStore'
 import { StudioMock } from '../components/StudioMock'
@@ -119,6 +120,7 @@ async function hydrateStore(p: Project) {
         ) as never
       : [],
     extraLights: sanitizeExtraLights(cfg.extraLights),
+    keyframes: sanitizeKeyframes(cfg.keyframes),
   })
   // Resolve model: bundled paths work publicly; asset:/blob: references
   // are private and fall back to the default scene for anonymous viewers.

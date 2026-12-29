@@ -13,6 +13,7 @@ import {
   useConfigStore,
   cloneLightTune,
   sanitizeExtraLights,
+  sanitizeKeyframes,
   type LightTune,
 } from '../store/configStore'
 import { StudioMock } from '../components/StudioMock'
@@ -153,6 +154,7 @@ export function EditorPage() {
               ) as never
             : useConfigStore.getState().extraModels,
           extraLights: sanitizeExtraLights(cfg.extraLights),
+          keyframes: sanitizeKeyframes(cfg.keyframes),
         })
         setState('ready')
       } catch {
@@ -195,6 +197,7 @@ export function EditorPage() {
             savedViews: s.savedViews,
             extraModels: s.extraModels,
             extraLights: s.extraLights,
+            keyframes: s.keyframes,
           },
           // Persist the portable asset reference while the resolved signed
           // URL is still the active model; a replaced model stores its URL.

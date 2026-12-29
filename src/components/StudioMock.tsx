@@ -24,6 +24,7 @@ import {
   FINISH_PROPS,
   type CameraView,
   type Finish,
+  type KeyframeSample,
   type LightSpec,
   type LightTune,
   type StudioLight,
@@ -163,25 +164,32 @@ function LightRig({
         intensity={l.rim * tune.rim.power}
         color={tune.rim.color || l.rimColor}
       />
-      {extra.map((lt) =>
-        lt.type === 'point' ? (
-          <pointLight
-            key={lt.id}
-            position={lt.pos}
-            color={lt.color}
-            intensity={lt.power}
-          />
-        ) : (
-          <spotLight
-            key={lt.id}
-            position={lt.pos}
-            color={lt.color}
-            intensity={lt.power}
-            angle={lt.angle}
-            penumbra={lt.penumbra}
-          />
-        ),
-      )}
+      {extra.map((lt) => (
+        <ExtraLight key={lt.id} l={lt} />
+      ))}
+    </>
+  )
+}
+
+/** One user-placed light; spotlights get a target object for aiming. */
+function ExtraLight({ l }: { l: StudioLight }) {
+  const target = useMemo(() => new THREE.Object3D(), [l.id])
+  if (l.type === 'point') {
+    return (
+      <pointLight position={l.pos} color={l.color} intensity={l.power} />
+    )
+  }
+  return (
+    <>
+      <spotLight
+        position={l.pos}
+        color={l.color}
+        intensity={l.power}
+        angle={l.angle}
+        penumbra={l.penumbra}
+        target={target}
+      />
+      <primitive object={target} position={l.target ?? [0, 0, 0]} />
     </>
   )
 }
@@ -703,11 +711,6 @@ function RenderBridge({ api }: { api: { current: RenderApi | null } }) {
   return null
 }
 
-export interface KeySample {
-  t: number
-  tr: NodeTransform
-}
-
 interface AnimState {
   t: number
   duration: number
@@ -725,7 +728,7 @@ function AnimDriver({
   anim,
 }: {
   nodeMapRef: RefObject<NodeRegistry>
-  keysRef: RefObject<Record<string, KeySample[]>>
+  keysRef: RefObject<Record<string, KeyframeSample[]>>
   anim: RefObject<AnimState>
 }) {
   useFrame((_, delta) => {
@@ -824,8 +827,10 @@ function SelectionHighlight({ object }: { object: Object3D | null }) {
   return null
 }
 
-/** Writes a live FPS readout into a DOM node outside the Canvas. */
+/** Writes a live perf readout (FPS + scene triangles + mesh count) into a
+ *  DOM node outside the Canvas. */
 function FpsProbe({ target }: { target: RefObject<HTMLElement | null> }) {
+  const scene = useThree((s) => s.scene)
   const frames = useRef(0)
   const last = useRef(performance.now())
   useFrame(() => {
@@ -834,7 +839,22 @@ function FpsProbe({ target }: { target: RefObject<HTMLElement | null> }) {
     const elapsed = now - last.current
     if (elapsed >= 500) {
       if (target.current) {
-        target.current.textContent = `${Math.round((frames.current * 1000) / elapsed)} FPS`
+        let tris = 0
+        let meshes = 0
+        scene.traverse((o) => {
+          const m = o as THREE.Mesh
+          if (!m.isMesh || !m.visible) return
+          meshes += 1
+          const g = m.geometry
+          const count = g.index ? g.index.count : g.attributes.position?.count ?? 0
+          const instances = (m as THREE.InstancedMesh).isInstancedMesh
+            ? (m as THREE.InstancedMesh).count
+            : 1
+          tris += Math.floor((count / 3) * instances)
+        })
+        const t =
+          tris >= 1000 ? `${(tris / 1000).toFixed(1)}K` : `${tris}`
+        target.current.textContent = `${Math.round((frames.current * 1000) / elapsed)} FPS · ${t} TRI · ${meshes} MESH`
       }
       frames.current = 0
       last.current = now
@@ -1016,6 +1036,28 @@ function CustomLights() {
                   }
                 />
               </label>
+              {(['X', 'Y', 'Z'] as const).map((axis, ai) => {
+                const tgt = l.target ?? ([0, 0, 0] as [number, number, number])
+                return (
+                  <label className="slider-row" key={`tgt-${axis}`}>
+                    <span className="mono">
+                      AIM {axis} {tgt[ai].toFixed(1)}
+                    </span>
+                    <input
+                      type="range"
+                      min={-8}
+                      max={8}
+                      step={0.1}
+                      value={tgt[ai]}
+                      onChange={(e) => {
+                        const next: [number, number, number] = [...tgt]
+                        next[ai] = Number(e.target.value)
+                        updateExtraLight(l.id, { target: next })
+                      }}
+                    />
+                  </label>
+                )
+              })}
             </>
           )}
         </div>
@@ -2214,8 +2256,9 @@ export function StudioMock({
 
   /* ---------------- Keyframe animation ---------------- */
 
-  const [keyframes, setKeyframes] = useState<Record<string, KeySample[]>>({})
-  const keysRef = useRef<Record<string, KeySample[]>>({})
+  const keyframes = useConfigStore((s) => s.keyframes)
+  const setKeyframes = useConfigStore((s) => s.setKeyframes)
+  const keysRef = useRef<Record<string, KeyframeSample[]>>({})
   const nodeMapRef = useRef<NodeRegistry>(new Map())
   const animRef = useRef<AnimState>({ t: 0, duration: 10, playing: false })
   const [animUi, setAnimUi] = useState({ t: 0, duration: 10, playing: false, keys: 0 })
@@ -2269,17 +2312,15 @@ export function StudioMock({
     const obj = nodeMap.get(selectedNode.id)
     if (!obj) return
     const t = +animRef.current.t.toFixed(2)
-    setKeyframes((prev) => {
-      const list = [...(prev[selectedNode.id] ?? [])]
-      const i = list.findIndex((k) => Math.abs(k.t - t) < 0.05)
-      const sample: KeySample = { t, tr: nodeTransformOf(obj) }
-      if (i >= 0) list[i] = sample
-      else {
-        list.push(sample)
-        list.sort((a, b) => a.t - b.t)
-      }
-      return { ...prev, [selectedNode.id]: list }
-    })
+    const list = [...(keyframes[selectedNode.id] ?? [])]
+    const i = list.findIndex((k) => Math.abs(k.t - t) < 0.05)
+    const sample: KeyframeSample = { t, tr: nodeTransformOf(obj) }
+    if (i >= 0) list[i] = sample
+    else {
+      list.push(sample)
+      list.sort((a, b) => a.t - b.t)
+    }
+    setKeyframes({ ...keyframes, [selectedNode.id]: list })
     setCloudMsg(`KEY @ ${t.toFixed(1)}S — ${selectedNode.name.toUpperCase()}`)
   }
 
