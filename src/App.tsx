@@ -15,6 +15,7 @@ import { EditorPage } from './pages/EditorPage'
 import { FeaturesPage } from './pages/FeaturesPage'
 import { ExplorePage } from './pages/ExplorePage'
 import { PrivacyPage, TermsPage } from './pages/LegalPages'
+import { SharePage } from './pages/SharePage'
 import { RequireAuth } from './components/RequireAuth'
 import './App.css'
 
@@ -65,6 +66,7 @@ export default function App() {
           }
         />
 
+        <Route path="/share/:id" element={<SharePage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>

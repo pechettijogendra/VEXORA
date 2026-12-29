@@ -5,6 +5,8 @@ import { getProject, updateProject, type Project } from '../lib/db'
 import { uploadThumbnail, ASSETS_BUCKET, getSignedUrl } from '../lib/supabase'
 import { useConfigStore } from '../store/configStore'
 import { StudioMock } from '../components/StudioMock'
+import { Modal } from '../components/Modal'
+import { SharePanel } from '../components/SharePanel'
 
 export function EditorPage() {
   const { projectId } = useParams<{ projectId: string }>()
@@ -14,6 +16,7 @@ export function EditorPage() {
   const [saveState, setSaveState] = useState<'idle' | 'dirty' | 'saving' | 'saved' | 'error'>('idle')
   const [lastSaved, setLastSaved] = useState<Date | null>(null)
   const [name, setName] = useState('')
+  const [shareOpen, setShareOpen] = useState(false)
   const hydrated = useRef(false)
   // Tracks an `asset:` model reference: { signed: resolved URL, stored: `asset:path` }
   const assetRef = useRef<{ signed: string; stored: string } | null>(null)
@@ -230,10 +233,19 @@ export function EditorPage() {
         <button className="mini-btn" onClick={captureThumb} title="Save viewport as project thumbnail">
           THUMB
         </button>
+        <button className="mini-btn" onClick={() => setShareOpen(true)}>
+          SHARE
+        </button>
       </header>
       <div className="editor-body">
         <StudioMock onSaveRequest={handleSaveRequest} onLoadAsset={handleLoadAsset} />
       </div>
+
+      {shareOpen && (
+        <Modal title="Share project" onClose={() => setShareOpen(false)}>
+          <SharePanel project={project} onUpdated={setProject} />
+        </Modal>
+      )}
     </div>
   )
 }

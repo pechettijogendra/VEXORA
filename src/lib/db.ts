@@ -21,8 +21,18 @@ export interface Project {
   thumbnail_url: string | null
   model_url: string | null
   configuration: Record<string, unknown>
+  is_public: boolean
   created_at: string
   updated_at: string
+}
+
+export type MemberRole = 'editor' | 'viewer'
+
+export interface ProjectMember {
+  project_id: string
+  user_id: string
+  role: MemberRole
+  created_at: string
 }
 
 export interface ProjectInput {
@@ -30,6 +40,7 @@ export interface ProjectInput {
   description?: string
   model_url?: string | null
   configuration?: Record<string, unknown>
+  is_public?: boolean
 }
 
 function client() {
@@ -133,6 +144,7 @@ export async function createProject(
       description: input.description ?? null,
       model_url: input.model_url ?? null,
       configuration: input.configuration ?? {},
+      is_public: input.is_public ?? false,
     })
     .select()
     .single()
@@ -170,6 +182,66 @@ export async function duplicateProject(
     model_url: source.model_url,
     configuration: source.configuration,
   })
+}
+
+/* ---------------- Sharing / members ---------------- */
+
+export async function listMembers(projectId: string): Promise<ProjectMember[]> {
+  const { data, error } = await client()
+    .from('project_members')
+    .select('*')
+    .eq('project_id', projectId)
+  if (error) throw error
+  return (data ?? []) as ProjectMember[]
+}
+
+export async function addMember(
+  projectId: string,
+  userId: string,
+  role: MemberRole,
+): Promise<void> {
+  const { error } = await client()
+    .from('project_members')
+    .upsert({ project_id: projectId, user_id: userId, role })
+  if (error) throw error
+}
+
+export async function updateMemberRole(
+  projectId: string,
+  userId: string,
+  role: MemberRole,
+): Promise<void> {
+  const { error } = await client()
+    .from('project_members')
+    .update({ role })
+    .eq('project_id', projectId)
+    .eq('user_id', userId)
+  if (error) throw error
+}
+
+export async function removeMember(projectId: string, userId: string): Promise<void> {
+  const { error } = await client()
+    .from('project_members')
+    .delete()
+    .eq('project_id', projectId)
+    .eq('user_id', userId)
+  if (error) throw error
+}
+
+/** Resolve a username to a user id for collaborator invites. */
+export async function findUserIdByUsername(username: string): Promise<string | null> {
+  const { data, error } = await client()
+    .from('profiles')
+    .select('id')
+    .ilike('username', username.trim())
+    .maybeSingle()
+  if (error) throw error
+  return (data as { id: string } | null)?.id ?? null
+}
+
+/** Fetch a project the caller can see (owner, member, or public). */
+export async function getSharedProject(id: string): Promise<Project | null> {
+  return getProject(id)
 }
 
 /* ---------------- Account ---------------- */

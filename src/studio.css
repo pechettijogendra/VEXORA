@@ -1967,3 +1967,129 @@
   color: var(--stone);
   font-size: 8px;
 }
+
+/* ============ READ-ONLY SHARE VIEW ============ */
+
+.mock.readonly .mock-panel,
+.mock.readonly .mock-bar button,
+.mock.readonly .mock-bottom {
+  pointer-events: none;
+  opacity: 0.55;
+  user-select: none;
+}
+
+.mock.readonly .mock-viewport {
+  cursor: grab;
+}
+
+/* ============ SHARE PANEL ============ */
+
+.share-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 320px;
+}
+
+.share-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.share-row strong {
+  display: block;
+  font-size: 14px;
+}
+
+.share-note {
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  color: var(--stone);
+  margin-top: 4px;
+}
+
+.share-link {
+  display: flex;
+  gap: 8px;
+}
+
+.share-link input {
+  flex: 1;
+  min-width: 0;
+  background: rgba(245, 245, 240, 0.06);
+  border: 1px solid rgba(245, 245, 240, 0.15);
+  color: var(--ivory);
+  font-size: 10px;
+  padding: 9px 10px;
+}
+
+.share-invite {
+  display: flex;
+  gap: 8px;
+}
+
+.share-invite .modal-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.share-members {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.share-member {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.share-member > span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.share-member .sort-select {
+  font-size: 9px;
+  padding: 4px 6px;
+}
+
+.share-msg {
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  color: var(--lime);
+}
+
+.share-page .share-bar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 24px;
+  background: var(--carbon);
+  border-bottom: 1px solid rgba(245, 245, 240, 0.1);
+}
+
+.share-page .share-bar .mono {
+  font-size: 9px;
+  letter-spacing: 0.2em;
+  color: var(--stone);
+}
+
+.share-page .share-bar strong {
+  flex: 1;
+  color: var(--ivory);
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

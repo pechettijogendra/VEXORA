@@ -229,9 +229,12 @@ function CameraRig({ view }: { view: CameraView }) {
 export function StudioMock({
   onSaveRequest,
   onLoadAsset,
+  readOnly = false,
 }: {
   onSaveRequest?: () => void
   onLoadAsset?: (signedUrl: string, assetPath: string) => void
+  /** Public share view: viewport stays interactive, chrome is disabled. */
+  readOnly?: boolean
 } = {}) {
   const component = useConfigStore((s) => s.component)
   const color = useConfigStore((s) => s.color)
@@ -667,8 +670,9 @@ export function StudioMock({
     }
   }
 
-  // Keyboard shortcuts — ignored while typing in inputs
+  // Keyboard shortcuts — ignored while typing in inputs or in read-only mode
   useEffect(() => {
+    if (readOnly) return
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
@@ -688,7 +692,7 @@ export function StudioMock({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [undo, redo, reset, setView, onSaveRequest])
+  }, [undo, redo, reset, setView, onSaveRequest, readOnly])
 
   // Side panels slide in with ScrollTrigger
   useEffect(() => {
@@ -729,7 +733,7 @@ export function StudioMock({
       </Reveal>
 
       <Reveal delay={100}>
-        <div className="mock" ref={mockRef}>
+        <div className={`mock ${readOnly ? 'readonly' : ''}`} ref={mockRef}>
           <div className="mock-bar">
             <span className="mono">VEXORA / {modelUrl ? 'CUSTOM MODEL' : 'RUNNER-001'}</span>
             <span className="mono mock-bar-right">
