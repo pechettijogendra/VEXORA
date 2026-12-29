@@ -1370,3 +1370,35 @@
   object-fit: cover;
   display: block;
 }
+
+.avatar-picker {
+  position: relative;
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.avatar-picker .profile-avatar {
+  display: block;
+}
+
+.avatar-edit {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  font-size: 8px;
+  letter-spacing: 0.14em;
+  color: var(--carbon);
+  background: var(--lime);
+  border: 1px solid var(--carbon);
+  padding: 4px 7px;
+}
+
+.profile-email {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--stone);
+  margin-top: 4px;
+}

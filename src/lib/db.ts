@@ -5,6 +5,9 @@ export interface Profile {
   display_name: string | null
   username: string | null
   avatar_url: string | null
+  job_title: string | null
+  company: string | null
+  bio: string | null
   onboarded_at: string | null
   created_at: string
   updated_at: string
@@ -78,8 +81,11 @@ export async function updateProfile(
   userId: string,
   patch: {
     display_name?: string
-    username?: string
-    avatar_url?: string
+    username?: string | null
+    avatar_url?: string | null
+    job_title?: string | null
+    company?: string | null
+    bio?: string | null
     onboarded_at?: string
   },
 ): Promise<Profile> {

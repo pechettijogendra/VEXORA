@@ -12,6 +12,9 @@ export function OnboardingPage() {
     meta.full_name ?? meta.name ?? '',
   )
   const [username, setUsername] = useState('')
+  const [jobTitle, setJobTitle] = useState('')
+  const [company, setCompany] = useState('')
+  const [bio, setBio] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
@@ -45,6 +48,9 @@ export function OnboardingPage() {
       await updateProfile(user.id, {
         display_name: displayName.trim(),
         username: cleanUsername,
+        job_title: jobTitle.trim() || null,
+        company: company.trim() || null,
+        bio: bio.trim() || null,
         onboarded_at: new Date().toISOString(),
       })
       navigate('/studio', { replace: true })
@@ -90,6 +96,34 @@ export function OnboardingPage() {
             onChange={(e) => setUsername(e.target.value)}
             placeholder="handle"
             pattern="[a-zA-Z0-9_]{3,20}"
+          />
+        </label>
+
+        <label className="field">
+          <span className="mono">JOB TITLE / ROLE · OPTIONAL</span>
+          <input
+            value={jobTitle}
+            onChange={(e) => setJobTitle(e.target.value)}
+            placeholder="Product designer, 3D artist, engineer…"
+          />
+        </label>
+
+        <label className="field">
+          <span className="mono">COMPANY / STUDIO · OPTIONAL</span>
+          <input
+            value={company}
+            onChange={(e) => setCompany(e.target.value)}
+            placeholder="Where you work"
+          />
+        </label>
+
+        <label className="field">
+          <span className="mono">SHORT BIO · OPTIONAL</span>
+          <input
+            value={bio}
+            onChange={(e) => setBio(e.target.value)}
+            placeholder="What do you create?"
+            maxLength={160}
           />
         </label>
 
