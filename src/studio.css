@@ -2337,3 +2337,216 @@
 .tex-acg {
   border-style: dashed;
 }
+
+/* ============ WORKSHOP DARK THEME (editor + landing mock) ============ */
+/* The .mock surface is a tool UI — Blender-style black/grey + lime accent.
+   Controls inside were already authored for dark; the panels were not. */
+
+.mock {
+  background: #14161b;
+  border-color: rgba(245, 245, 240, 0.14);
+}
+
+.mock-bar {
+  background: #0d0e12;
+  color: rgba(245, 245, 240, 0.55);
+}
+
+.mock-bar-right {
+  color: var(--lime);
+}
+
+.mock-panel {
+  background: #1a1c22;
+  border-color: rgba(245, 245, 240, 0.08);
+  overflow-y: auto;
+}
+
+.panel-label {
+  color: rgba(245, 245, 240, 0.38);
+}
+
+.panel-item {
+  color: rgba(245, 245, 240, 0.62);
+}
+
+.panel-item:hover {
+  color: #f5f5f0;
+  background: rgba(245, 245, 240, 0.05);
+}
+
+.panel-item.active {
+  color: #f5f5f0;
+  border-left-color: var(--lime);
+  background: rgba(165, 214, 111, 0.12);
+}
+
+.mock-bottom {
+  background: #0d0e12;
+  border-top: 1px solid rgba(245, 245, 240, 0.08);
+}
+
+.mock-viewport {
+  background: #0b0c0f;
+}
+
+.swatch {
+  border-color: rgba(245, 245, 240, 0.18);
+}
+
+.slider-row > span {
+  color: rgba(245, 245, 240, 0.5);
+}
+
+/* Text-muted labels inside panels */
+.rgb-cell span,
+.transform-axis > span,
+.apply-all,
+.tex-kind,
+.preset-empty,
+.preset-del,
+.model-stats span,
+.hier-toggle,
+.hier-eye.off,
+.asset-pick-size {
+  color: rgba(245, 245, 240, 0.45);
+}
+
+.hier-name {
+  color: rgba(245, 245, 240, 0.78);
+}
+
+.hier-row {
+  border-bottom-color: rgba(245, 245, 240, 0.06);
+}
+
+.hier-eye {
+  color: rgba(245, 245, 240, 0.55);
+}
+
+.model-stats {
+  border-top-color: rgba(245, 245, 240, 0.12);
+}
+
+/* Inputs inside panels (hex/rgb/transform were already dark — keep consistent) */
+.preset-input {
+  background: #14161b;
+  border-color: rgba(245, 245, 240, 0.15);
+  color: var(--ivory);
+}
+
+.preset-input::placeholder {
+  color: rgba(245, 245, 240, 0.35);
+}
+
+.preset-input:focus {
+  border-color: var(--lime);
+}
+
+.preset-del {
+  border-color: rgba(245, 245, 240, 0.15);
+}
+
+.preset-del:hover {
+  color: #e0655f;
+  border-color: #e0655f;
+}
+
+.tex-row {
+  background: #14161b;
+  border-color: rgba(245, 245, 240, 0.12);
+}
+
+.tex-name {
+  color: rgba(245, 245, 240, 0.8);
+}
+
+.scene-model {
+  color: rgba(245, 245, 240, 0.45);
+}
+
+.asset-cell {
+  background: #1a1c22;
+  border-color: rgba(245, 245, 240, 0.12);
+}
+
+.asset-cell:hover {
+  border-color: rgba(245, 245, 240, 0.4);
+}
+
+.asset-cell span {
+  color: rgba(245, 245, 240, 0.75);
+}
+
+/* Editor top bar — mini buttons were light-theme on carbon (invisible) */
+.editor-bar .mini-btn {
+  color: rgba(245, 245, 240, 0.75);
+  border-color: rgba(245, 245, 240, 0.22);
+}
+
+.editor-bar .mini-btn:hover {
+  border-color: var(--lime);
+  color: var(--lime);
+}
+
+/* ============ EDITOR APP LAYOUT ============ */
+
+.editor-body {
+  background: #0b0c0f;
+  overflow: hidden;
+}
+
+.editor-body .studio {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 0;
+}
+
+.editor-body .section-head {
+  display: none;
+}
+
+.editor-body .studio > .reveal:not(.section-head) {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.editor-body .mock {
+  flex: 1;
+  min-height: 0;
+  max-width: none;
+  margin: 0;
+  border: none;
+  display: flex;
+  flex-direction: column;
+}
+
+.editor-body .mock-bar {
+  flex-shrink: 0;
+}
+
+.editor-body .mock-body {
+  flex: 1;
+  min-height: 0;
+}
+
+.editor-body .mock-viewport {
+  min-height: 0;
+}
+
+.editor-body .mock-bottom {
+  flex-shrink: 0;
+}
+
+@media (max-width: 960px) {
+  .editor-body .mock-body {
+    min-height: 0;
+  }
+
+  .editor-body .mock-viewport {
+    min-height: 320px;
+  }
+}
