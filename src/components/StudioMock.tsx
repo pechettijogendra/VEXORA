@@ -1,6 +1,6 @@
 import { Component, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { ContactShadows, OrbitControls, useProgress } from '@react-three/drei'
+import { ContactShadows, OrbitControls, TransformControls, useProgress } from '@react-three/drei'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
 import * as THREE from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
@@ -452,6 +452,66 @@ function LoadProgress() {
   )
 }
 
+/** Blender-style translate/rotate/scale gizmo on the selected scene node.
+ *  OrbitControls is suspended while the gizmo is dragged. */
+function SceneGizmo({
+  object,
+  mode,
+  onDragEnd,
+}: {
+  object: Object3D | null
+  mode: 'translate' | 'rotate' | 'scale'
+  onDragEnd: () => void
+}) {
+  const controls = useThree((s) => s.controls) as OrbitControlsImpl | null
+  if (!object) return null
+  return (
+    <TransformControls
+      object={object}
+      mode={mode}
+      onMouseDown={() => {
+        if (controls) controls.enabled = false
+      }}
+      onMouseUp={() => {
+        if (controls) controls.enabled = true
+        onDragEnd()
+      }}
+    />
+  )
+}
+
+const SPIN_SPEED = 0.9 // rad/s — full turntable rev every ~7s
+
+type SpinState = { playing: boolean; duration: number; t: number; offset: number; loop: boolean }
+
+/** Drives whole-scene rotation for the timeline/turntable preview.
+ *  rotation.y = offset + t * SPIN_SPEED — scrubbing is exact. */
+function SpinDriver({
+  group,
+  spin,
+}: {
+  group: RefObject<Group | null>
+  spin: RefObject<SpinState>
+}) {
+  useFrame((_, delta) => {
+    const s = spin.current
+    const g = group.current
+    if (!g) return
+    if (s.playing) {
+      s.t += delta
+      if (s.t >= s.duration) {
+        if (s.loop) s.t = 0
+        else {
+          s.t = s.duration
+          s.playing = false
+        }
+      }
+    }
+    g.rotation.y = s.offset + s.t * SPIN_SPEED
+  })
+  return null
+}
+
 /** Writes a live FPS readout into a DOM node outside the Canvas. */
 function FpsProbe({ target }: { target: RefObject<HTMLElement | null> }) {
   const frames = useRef(0)
@@ -626,6 +686,13 @@ export function StudioMock({
   const [paletteIndex, setPaletteIndex] = useState(0)
   const [panels, setPanels] = useState<PanelState>(loadPanelState)
   const fpsRef = useRef<HTMLSpanElement>(null)
+  const [gizmoMode, setGizmoMode] = useState<'translate' | 'rotate' | 'scale'>('translate')
+  const [timelineOpen, setTimelineOpen] = useState(false)
+  const [spinUi, setSpinUi] = useState({ playing: false, t: 0, duration: 6 })
+  const spinRef = useRef<SpinState>({ playing: false, duration: 6, t: 0, offset: 0, loop: true })
+  const spinGroupRef = useRef<Group>(null)
+  const [assetBrowser, setAssetBrowser] = useState<AssetItem[]>([])
+  const [assetQuery, setAssetQuery] = useState('')
   const [resolvedExtras, setResolvedExtras] = useState<Record<string, string>>({})
   // Per-model load results — merged into one scene for multi-model support
   const infosRef = useRef(new Map<string, ModelInfo>())
@@ -1510,6 +1577,76 @@ export function StudioMock({
     else void el.requestFullscreen?.()
   }
 
+  /* ---------------- Gizmo / timeline / asset browser ---------------- */
+
+  const gizmoObject = selectedNode ? (nodeMap.get(selectedNode.id) ?? null) : null
+
+  /** Commit the gizmo's live transform into the store (one undo step). */
+  const commitGizmo = () => {
+    if (!selectedNode || !gizmoObject) return
+    setNodeTransform(selectedNode.name, nodeTransformOf(gizmoObject))
+  }
+
+  const toggleSpin = () => {
+    const s = spinRef.current
+    const g = spinGroupRef.current
+    if (s.playing) {
+      s.playing = false
+    } else {
+      // Continue from the current angle — offset absorbs t*speed
+      s.offset = g ? g.rotation.y - s.t * SPIN_SPEED : 0
+      s.playing = true
+    }
+    setSpinUi({ playing: s.playing, t: s.t, duration: s.duration })
+  }
+
+  const scrubSpin = (v: number) => {
+    const s = spinRef.current
+    s.t = v
+    const g = spinGroupRef.current
+    if (g) g.rotation.y = s.offset + v * SPIN_SPEED
+    setSpinUi({ playing: s.playing, t: v, duration: s.duration })
+  }
+
+  const setSpinDuration = (d: number) => {
+    spinRef.current.duration = d
+    if (spinRef.current.t > d) scrubSpin(d)
+    else setSpinUi((u) => ({ ...u, duration: d }))
+  }
+
+  // Mirror spin state into React at ~5Hz for the timeline UI
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const s = spinRef.current
+      setSpinUi((u) =>
+        u.playing === s.playing && Math.abs(u.t - s.t) < 0.05 && u.duration === s.duration
+          ? u
+          : { playing: s.playing, t: +s.t.toFixed(1), duration: s.duration },
+      )
+    }, 200)
+    return () => window.clearInterval(id)
+  }, [])
+
+  // Asset browser — recent uploads for quick scene assembly
+  useEffect(() => {
+    if (readOnly || !user) return
+    let cancelled = false
+    void listModels(user.id)
+      .then((list) => {
+        if (!cancelled) setAssetBrowser(list)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [readOnly, user])
+
+  const browserAssets = useMemo(() => {
+    const q = assetQuery.trim().toLowerCase()
+    const list = q ? assetBrowser.filter((a) => a.name.toLowerCase().includes(q)) : assetBrowser
+    return list.slice(0, 6)
+  }, [assetBrowser, assetQuery])
+
   /** Command palette (Ctrl+K) — every workshop action in one place. */
   const paletteActions = useMemo(() => {
     type Action = { id: string; label: string; hint?: string; run: () => void; keywords?: string }
@@ -1690,6 +1827,54 @@ export function StudioMock({
                   ))}
                 </>
               )}
+              {!readOnly && user && (
+                <>
+                  <p className="panel-label mono">ASSETS</p>
+                  <input
+                    className="preset-input mono asset-filter"
+                    placeholder="SEARCH MODELS"
+                    value={assetQuery}
+                    onChange={(e) => setAssetQuery(e.target.value)}
+                  />
+                  <div className="asset-browser">
+                    {browserAssets.map((a) => (
+                      <div key={a.path} className="asset-browser-row">
+                        <span className="asset-browser-name mono" title={a.name}>
+                          {a.name.replace(/\.gltf?$/i, '').toUpperCase()}
+                        </span>
+                        <span className="asset-browser-size mono">
+                          {(a.size / 1024 / 1024).toFixed(1)}M
+                        </span>
+                        <button
+                          className="cam-btn mono tex-up"
+                          title="Load as primary model"
+                          onClick={() => void pickAsset(a)}
+                        >
+                          USE
+                        </button>
+                        <button
+                          className="cam-btn mono tex-up"
+                          title="Add to scene"
+                          onClick={() => {
+                            addExtraModel(`asset:${a.path}`, a.name.replace(/\.gltf?$/i, ''))
+                            setCloudMsg('MODEL ADDED TO SCENE')
+                          }}
+                        >
+                          +
+                        </button>
+                      </div>
+                    ))}
+                    {browserAssets.length === 0 && (
+                      <p className="mono preset-empty">
+                        {assetBrowser.length === 0 ? 'NO UPLOADED MODELS' : 'NO MATCHES'}
+                      </p>
+                    )}
+                  </div>
+                  <button className="panel-item mono" onClick={() => void openAssets()}>
+                    BROWSE ALL ASSETS…
+                  </button>
+                </>
+              )}
             </aside>
             {!panels.lc && !readOnly && (
               <div
@@ -1732,6 +1917,7 @@ export function StudioMock({
                       bgColor={ENV_BG[envPreset as EnvPreset] ?? ENV_BG.CARBON}
                     />
                     <FocusControls target={focusTarget} />
+                    <group ref={spinGroupRef}>
                     <Suspense fallback={null}>
                       {modelUrl ? (
                         <ModelErrorBoundary key={modelUrl} onError={() => setCloudMsg('MODEL FAILED TO LOAD — RE-IMPORT OR PICK FROM ASSETS')}>
@@ -1763,6 +1949,7 @@ export function StudioMock({
                         </ModelErrorBoundary>
                       ))}
                     </Suspense>
+                    </group>
                     {modelUrl && showShadows && (
                       <ContactShadows
                         position={[0, -1.42, 0]}
@@ -1777,6 +1964,14 @@ export function StudioMock({
                     <CameraBridge api={camApi} />
                     <BatchRenderer job={batchJob} />
                     <FpsProbe target={fpsRef} />
+                    <SpinDriver group={spinGroupRef} spin={spinRef} />
+                    {!readOnly && (
+                      <SceneGizmo
+                        object={gizmoObject}
+                        mode={gizmoMode}
+                        onDragEnd={commitGizmo}
+                      />
+                    )}
                     <OrbitControls
                       makeDefault
                       enablePan
@@ -1851,6 +2046,49 @@ export function StudioMock({
             )}
 
             <aside className={`mock-panel mock-right ${panels.rc ? 'collapsed' : ''}`}>
+              <p className="panel-label mono">
+                {selectedNode ? `OBJECT / ${selectedNode.name.toUpperCase()}` : 'MATERIAL / SCENE'}
+              </p>
+              {selectedNode && selT && (
+                <>
+                  <div className="gizmo-modes mono">
+                    {(['translate', 'rotate', 'scale'] as const).map((m) => (
+                      <button
+                        key={m}
+                        className={`cam-btn mono ${gizmoMode === m ? 'active' : ''}`}
+                        onClick={() => setGizmoMode(m)}
+                        title={`Gizmo: ${m}`}
+                      >
+                        {m === 'translate' ? 'MOVE' : m === 'rotate' ? 'ROTATE' : 'SCALE'}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="transform-grid">
+                    {(['position', 'rotation', 'scale'] as const).map((axis) => (
+                      <div key={axis} className="transform-axis mono">
+                        <span>{axis === 'position' ? 'POS' : axis === 'rotation' ? 'ROT°' : 'SCL'}</span>
+                        {selT[axis].map((v, i) => (
+                          <input
+                            key={i}
+                            type="number"
+                            step={axis === 'rotation' ? 1 : 0.05}
+                            value={v}
+                            onChange={(e) =>
+                              editTransform(axis, i, +e.target.value || 0)
+                            }
+                          />
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+                  <button className="panel-item mono" onClick={resetNodeTransform}>
+                    RESET TRANSFORM
+                  </button>
+                </>
+              )}
+              {!selectedNode && nodes.length > 0 && (
+                <p className="mono preset-empty">SELECT A NODE TO MOVE / ROTATE / SCALE</p>
+              )}
               <p className="panel-label mono">COLOR / MATERIAL</p>
               <div className="swatches">
                 {SWATCHES.map((c, i) => (
@@ -2098,33 +2336,6 @@ export function StudioMock({
                   </>
                 )
               })()}
-
-              {selectedNode && selT && (
-                <>
-                  <p className="panel-label mono">TRANSFORM / {selectedNode.name.toUpperCase()}</p>
-                  <div className="transform-grid">
-                    {(['position', 'rotation', 'scale'] as const).map((axis) => (
-                      <div key={axis} className="transform-axis mono">
-                        <span>{axis === 'position' ? 'POS' : axis === 'rotation' ? 'ROT°' : 'SCL'}</span>
-                        {selT[axis].map((v, i) => (
-                          <input
-                            key={i}
-                            type="number"
-                            step={axis === 'rotation' ? 1 : 0.05}
-                            value={v}
-                            onChange={(e) =>
-                              editTransform(axis, i, +e.target.value || 0)
-                            }
-                          />
-                        ))}
-                      </div>
-                    ))}
-                  </div>
-                  <button className="panel-item mono" onClick={resetNodeTransform}>
-                    RESET TRANSFORM
-                  </button>
-                </>
-              )}
 
               <p className="panel-label mono">LIGHTING</p>
               <div className="finishes">
@@ -2416,6 +2627,15 @@ export function StudioMock({
                   >
                     {recording ? '■ STOP' : 'TURNTABLE'}
                   </button>
+                  {!readOnly && (
+                    <button
+                      className={`cam-btn mono ${timelineOpen ? 'active' : ''}`}
+                      onClick={() => setTimelineOpen((o) => !o)}
+                      title="Turntable timeline"
+                    >
+                      TIMELINE
+                    </button>
+                  )}
                 </>
               )}
               <button className="cam-btn mono accent" onClick={saveCloud}>
@@ -2466,6 +2686,37 @@ export function StudioMock({
               />
             </span>
           </div>
+          {timelineOpen && !readOnly && (
+            <div className="mock-timeline mono">
+              <span className="tl-label">TIMELINE</span>
+              <input
+                type="range"
+                className="tl-scrub"
+                min={0}
+                max={spinUi.duration}
+                step={0.05}
+                value={spinUi.t}
+                onChange={(e) => scrubSpin(+e.target.value)}
+              />
+              <span className="tl-time">
+                {spinUi.t.toFixed(1)}s / {spinUi.duration}s
+              </span>
+              <button className="cam-btn mono" onClick={toggleSpin}>
+                {spinUi.playing ? '❚❚' : '▶'}
+              </button>
+              <label className="tl-len">
+                LEN
+                <input
+                  type="number"
+                  min={2}
+                  max={30}
+                  step={1}
+                  value={spinUi.duration}
+                  onChange={(e) => setSpinDuration(Math.min(30, Math.max(2, +e.target.value || 6)))}
+                />
+              </label>
+            </div>
+          )}
         </div>
       </Reveal>
 

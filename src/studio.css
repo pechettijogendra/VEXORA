@@ -2743,3 +2743,120 @@
   border-top: 1px solid rgba(245, 245, 240, 0.1);
   margin: 0;
 }
+
+/* ---------- Transform gizmo / timeline / asset browser ---------- */
+.gizmo-modes {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.gizmo-modes .cam-btn {
+  flex: 1;
+  font-size: 0.62rem;
+  padding: 7px 4px;
+}
+
+.asset-filter {
+  margin-bottom: 8px;
+}
+
+.asset-browser {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 180px;
+  overflow-y: auto;
+  margin-bottom: 6px;
+}
+
+.asset-browser-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border: 1px solid rgba(245, 245, 240, 0.08);
+  border-radius: 6px;
+  background: rgba(245, 245, 240, 0.03);
+}
+
+.asset-browser-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.62rem;
+  color: rgba(245, 245, 240, 0.8);
+}
+
+.asset-browser-size {
+  font-size: 0.55rem;
+  color: rgba(245, 245, 240, 0.4);
+}
+
+.asset-browser-row .cam-btn {
+  padding: 3px 8px;
+  font-size: 0.55rem;
+}
+
+/* Timeline strip */
+.mock-timeline {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+  border-top: 1px solid rgba(245, 245, 240, 0.1);
+  background: rgba(13, 14, 18, 0.92);
+}
+
+.tl-label {
+  font-size: 0.6rem;
+  letter-spacing: 0.18em;
+  color: rgba(245, 245, 240, 0.5);
+}
+
+.tl-scrub {
+  flex: 1;
+  accent-color: #a5d66f;
+  height: 4px;
+  cursor: pointer;
+}
+
+.tl-time {
+  font-size: 0.62rem;
+  color: rgba(245, 245, 240, 0.7);
+  min-width: 86px;
+  text-align: right;
+}
+
+.tl-len {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.58rem;
+  letter-spacing: 0.14em;
+  color: rgba(245, 245, 240, 0.5);
+}
+
+.tl-len input {
+  width: 52px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  border: 1px solid rgba(245, 245, 240, 0.16);
+  background: rgba(245, 245, 240, 0.05);
+  color: #f5f5f0;
+  font-family: inherit;
+  font-size: 0.62rem;
+}
+
+@media (max-width: 960px) {
+  .mock-timeline {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .tl-scrub {
+    flex-basis: 100%;
+    order: 3;
+  }
+}
