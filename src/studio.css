@@ -204,23 +204,6 @@
 
 /* ============ ONBOARDING ============ */
 
-.onboard-page {
-  min-height: 100svh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--ivory);
-  padding: 48px 24px;
-}
-
-.onboard-card {
-  width: 100%;
-  max-width: 440px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  padding: 48px 44px;
-}
-
 .onboard-avatar {
   width: 72px;
   height: 72px;
@@ -228,21 +211,6 @@
   object-fit: cover;
   border: 1px solid var(--border);
   margin-bottom: 28px;
-}
-
-.onboard-card h1 {
-  font-family: var(--font-heading);
-  font-size: 32px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  line-height: 1.1;
-  margin: 0 0 8px;
-}
-
-.onboard-sub {
-  font-size: 13px;
-  color: var(--text-dim);
-  margin: 0 0 32px;
 }
 
 .field {

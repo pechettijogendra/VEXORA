@@ -30,7 +30,7 @@ function GoogleMark() {
   )
 }
 
-function PreviewCanvas() {
+export function PreviewCanvas() {
   return (
     <Canvas camera={{ position: [5, 3.6, 6], fov: 38 }}>
       <color attach="background" args={['#111311']} />
