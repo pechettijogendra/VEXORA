@@ -91,6 +91,10 @@ export function EditorPage() {
             assetRef.current = { signed, stored: p.model_url }
             useConfigStore.getState().setModelUrl(signed)
           }
+        } else if (p.model_url?.startsWith('blob:')) {
+          // blob: URLs die with the browser session — a persisted one can
+          // never load. Clear it; the next autosave writes the clean value.
+          store.setModelUrl(null)
         } else {
           store.setModelUrl(p.model_url ?? null)
         }

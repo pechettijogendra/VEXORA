@@ -132,7 +132,7 @@ async function hydrateStore(p: Project) {
       () => null,
     )
     store.setModelUrl(signed)
-  } else if (url && (url.startsWith('/') || url.startsWith('blob:'))) {
+  } else if (url && url.startsWith('/') && !url.startsWith('blob:')) {
     store.setModelUrl(url)
   } else {
     store.setModelUrl(null)

@@ -1,5 +1,5 @@
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Canvas, useThree } from '@react-three/fiber'
+import { Component, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react'
+import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { ContactShadows, OrbitControls, useProgress } from '@react-three/drei'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
 import * as THREE from 'three'
@@ -175,6 +175,36 @@ const QUALITY_DPR: Record<Quality, [number, number]> = {
   LOW: [1, 1],
   BALANCED: [1, 1.5],
   HIGH: [1, 2],
+}
+
+/* ---------------- Workshop panel layout (collapse + resize) ---------------- */
+
+type PanelState = { pl: number; pr: number; lc: boolean; rc: boolean }
+const PANEL_KEY = 'vexora-workshop-panels'
+const PANEL_DEFAULTS: PanelState = { pl: 200, pr: 220, lc: false, rc: false }
+
+function loadPanelState(): PanelState {
+  try {
+    const raw = localStorage.getItem(PANEL_KEY)
+    if (!raw) return PANEL_DEFAULTS
+    const p = JSON.parse(raw) as Partial<PanelState>
+    return {
+      pl: typeof p.pl === 'number' ? Math.min(420, Math.max(140, p.pl)) : PANEL_DEFAULTS.pl,
+      pr: typeof p.pr === 'number' ? Math.min(420, Math.max(140, p.pr)) : PANEL_DEFAULTS.pr,
+      lc: p.lc === true,
+      rc: p.rc === true,
+    }
+  } catch {
+    return PANEL_DEFAULTS
+  }
+}
+
+function savePanelState(p: PanelState) {
+  try {
+    localStorage.setItem(PANEL_KEY, JSON.stringify(p))
+  } catch {
+    /* storage unavailable — session-only layout */
+  }
 }
 
 /** Smoothly moves the orbit target to a node's world position (focus). */
@@ -392,6 +422,24 @@ function BatchRenderer({ job }: { job: BatchJob | null }) {
   return null
 }
 
+/** Catches per-model load failures inside the Canvas without killing
+ *  the whole viewport (dead blob:/expired URLs, corrupt GLBs). */
+class ModelErrorBoundary extends Component<
+  { onError?: () => void; children: ReactNode },
+  { failed: boolean }
+> {
+  state = { failed: false }
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+  componentDidCatch() {
+    this.props.onError?.()
+  }
+  render() {
+    return this.state.failed ? null : this.props.children
+  }
+}
+
 /** Loading overlay driven by drei's shared progress store. */
 function LoadProgress() {
   const { active, progress } = useProgress()
@@ -402,6 +450,25 @@ function LoadProgress() {
       <span>{Math.round(progress)}%</span>
     </div>
   )
+}
+
+/** Writes a live FPS readout into a DOM node outside the Canvas. */
+function FpsProbe({ target }: { target: RefObject<HTMLElement | null> }) {
+  const frames = useRef(0)
+  const last = useRef(performance.now())
+  useFrame(() => {
+    frames.current += 1
+    const now = performance.now()
+    const elapsed = now - last.current
+    if (elapsed >= 500) {
+      if (target.current) {
+        target.current.textContent = `${Math.round((frames.current * 1000) / elapsed)} FPS`
+      }
+      frames.current = 0
+      last.current = now
+    }
+  })
+  return null
 }
 
 /** GSAP camera preset tweens — runs inside the Canvas. */
@@ -554,6 +621,11 @@ export function StudioMock({
   const [batchJob, setBatchJob] = useState<BatchJob | null>(null)
   const [rendering, setRendering] = useState(false)
   const [recording, setRecording] = useState(false)
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  const [paletteQuery, setPaletteQuery] = useState('')
+  const [paletteIndex, setPaletteIndex] = useState(0)
+  const [panels, setPanels] = useState<PanelState>(loadPanelState)
+  const fpsRef = useRef<HTMLSpanElement>(null)
   const [resolvedExtras, setResolvedExtras] = useState<Record<string, string>>({})
   // Per-model load results — merged into one scene for multi-model support
   const infosRef = useRef(new Map<string, ModelInfo>())
@@ -1400,6 +1472,116 @@ export function StudioMock({
     return () => window.removeEventListener('scroll', check)
   }, [])
 
+  /* ---------------- Workshop chrome: panels, palette, fullscreen ---------------- */
+
+  const patchPanels = (patch: Partial<PanelState>) => {
+    setPanels((prev) => {
+      const next = { ...prev, ...patch }
+      savePanelState(next)
+      return next
+    })
+  }
+
+  const togglePanel = (side: 'lc' | 'rc') => patchPanels({ [side]: !panels[side] })
+
+  const startResize = (side: 'pl' | 'pr') => (e: ReactMouseEvent<HTMLDivElement>) => {
+    e.preventDefault()
+    const startX = e.clientX
+    const startW = side === 'pl' ? panels.pl : panels.pr
+    const onMove = (ev: MouseEvent) => {
+      const dx = ev.clientX - startX
+      const w = Math.min(420, Math.max(140, side === 'pl' ? startW + dx : startW - dx))
+      patchPanels({ [side]: w })
+    }
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', onUp)
+      document.body.style.cursor = ''
+    }
+    document.body.style.cursor = 'col-resize'
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+  }
+
+  const toggleFullscreen = () => {
+    const el = mockRef.current?.querySelector('.mock-viewport')
+    if (!el) return
+    if (document.fullscreenElement) void document.exitFullscreen()
+    else void el.requestFullscreen?.()
+  }
+
+  /** Command palette (Ctrl+K) — every workshop action in one place. */
+  const paletteActions = useMemo(() => {
+    type Action = { id: string; label: string; hint?: string; run: () => void; keywords?: string }
+    const list: Action[] = [
+      { id: 'import', label: 'Import GLB model', hint: 'FILE', keywords: 'load glb gltf model', run: () => modelFileRef.current?.click() },
+      { id: 'add-model', label: 'Add model to scene', hint: 'FILE', keywords: 'multi model scene', run: () => extraFileRef.current?.click() },
+      { id: 'assets', label: 'Browse my assets', keywords: 'library upload', run: () => void openAssets() },
+      { id: 'sample', label: 'Load sample model', run: loadSample },
+      ...CAMERAS.map((c) => ({
+        id: `cam-${c}`,
+        label: `Camera · ${c}`,
+        keywords: 'view angle preset',
+        run: () => setView(c),
+      })),
+      { id: 'undo', label: 'Undo', hint: 'CTRL+Z', run: undo },
+      { id: 'redo', label: 'Redo', hint: 'CTRL+Y', run: redo },
+      { id: 'reset', label: 'Reset scene', run: reset },
+      { id: 'export-png', label: 'Export PNG render', keywords: 'screenshot image', run: exportPng },
+      { id: 'export-json', label: 'Export JSON config', keywords: 'save configuration', run: exportConfig },
+      { id: 'import-json', label: 'Import JSON config', keywords: 'load configuration', run: () => fileRef.current?.click() },
+      { id: 'views', label: 'Saved camera views', keywords: 'camera bookmark', run: () => setViewsOpen(true) },
+      { id: 'batch', label: rendering ? 'Batch render (running…)' : 'Batch render all views', keywords: 'png zip renders', run: runBatchRender },
+      { id: 'turntable', label: recording ? 'Stop turntable export' : 'Turntable video export', keywords: 'webm animation record', run: toggleTurntable },
+      { id: 'textures', label: 'Browse free textures', hint: 'CC0', keywords: 'ambientcg pbr maps library', run: () => setFreeOpen(true) },
+      { id: 'hdri', label: 'Browse HDRI environments', hint: 'CC0', keywords: 'polyhaven lighting sky', run: () => setHdriOpen(true) },
+      { id: 'quality-low', label: 'Quality · LOW', run: () => setQuality('LOW') },
+      { id: 'quality-balanced', label: 'Quality · BALANCED', run: () => setQuality('BALANCED') },
+      { id: 'quality-high', label: 'Quality · HIGH', run: () => setQuality('HIGH') },
+      { id: 'panel-left', label: panels.lc ? 'Show left panel' : 'Hide left panel', keywords: 'sidebar collapse', run: () => togglePanel('lc') },
+      { id: 'panel-right', label: panels.rc ? 'Show right panel' : 'Hide right panel', keywords: 'sidebar collapse', run: () => togglePanel('rc') },
+      { id: 'fullscreen', label: 'Fullscreen viewport', keywords: 'focus distraction free', run: toggleFullscreen },
+      { id: 'save', label: 'Save project', hint: 'CTRL+S', run: () => onSaveRequest?.() },
+      { id: 'cloud-save', label: 'Cloud save config', run: saveCloud },
+      { id: 'cloud-load', label: 'Cloud load config', run: loadCloud },
+    ]
+    return list.filter((a) => !readOnly || ['cam-import', 'import', 'export-png', 'export-json', 'views', 'fullscreen', 'panel-left', 'panel-right', 'quality-low', 'quality-balanced', 'quality-high'].includes(a.id) || a.id.startsWith('cam-'))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rendering, recording, panels, readOnly, view])
+
+  const paletteFiltered = useMemo(() => {
+    const q = paletteQuery.trim().toLowerCase()
+    if (!q) return paletteActions
+    return paletteActions.filter(
+      (a) =>
+        a.label.toLowerCase().includes(q) ||
+        (a.keywords ?? '').includes(q) ||
+        (a.hint ?? '').toLowerCase().includes(q),
+    )
+  }, [paletteActions, paletteQuery])
+
+  useEffect(() => setPaletteIndex(0), [paletteQuery, paletteOpen])
+
+  const runPaletteAction = (a: (typeof paletteActions)[number]) => {
+    setPaletteOpen(false)
+    setPaletteQuery('')
+    a.run()
+  }
+
+  // Ctrl+K opens the command palette (editor only, not read-only shares)
+  useEffect(() => {
+    if (readOnly) return
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setPaletteOpen((v) => !v)
+        setPaletteQuery('')
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [readOnly])
+
   const labels = modelUrl && slots.length > 0 ? slots.map((s) => s.label) : FALLBACK_COMPONENTS
   const activeSwatch = SWATCHES.indexOf(color)
   const activeLabel = labels[Math.min(component, labels.length - 1)]
@@ -1441,8 +1623,16 @@ export function StudioMock({
               SAVED · JSON
             </span>
           </div>
-          <div className={`mock-body ${mobilePanels ? 'panels-open' : ''}`}>
-            <aside className="mock-panel mock-left">
+          <div
+            className={`mock-body ${mobilePanels ? 'panels-open' : ''}`}
+            style={
+              {
+                '--pl': `${panels.pl}px`,
+                '--pr': `${panels.pr}px`,
+              } as CSSProperties
+            }
+          >
+            <aside className={`mock-panel mock-left ${panels.lc ? 'collapsed' : ''}`}>
               <p className="panel-label mono">COMPONENTS</p>
               {labels.map((c, i) => (
                 <button
@@ -1501,6 +1691,13 @@ export function StudioMock({
                 </>
               )}
             </aside>
+            {!panels.lc && !readOnly && (
+              <div
+                className="panel-resizer rl"
+                onMouseDown={startResize('pl')}
+                title="Drag to resize panel"
+              />
+            )}
 
             <div
               className={`mock-viewport ${dragging ? 'dragging' : ''}`}
@@ -1537,12 +1734,14 @@ export function StudioMock({
                     <FocusControls target={focusTarget} />
                     <Suspense fallback={null}>
                       {modelUrl ? (
-                        <ModelLoader
-                          url={modelUrl}
-                          onReady={onModelReady('primary')}
-                          groupRef={groupRef}
-                          xOffset={modelOffset(0)}
-                        />
+                        <ModelErrorBoundary key={modelUrl} onError={() => setCloudMsg('MODEL FAILED TO LOAD — RE-IMPORT OR PICK FROM ASSETS')}>
+                          <ModelLoader
+                            url={modelUrl}
+                            onReady={onModelReady('primary')}
+                            groupRef={groupRef}
+                            xOffset={modelOffset(0)}
+                          />
+                        </ModelErrorBoundary>
                       ) : extraList.length === 0 ? (
                         <Scene
                           groupRef={groupRef}
@@ -1551,13 +1750,17 @@ export function StudioMock({
                         />
                       ) : null}
                       {extraList.map((m, i) => (
-                        <ModelLoader
-                          key={m.id}
-                          url={m.url}
-                          onReady={onModelReady(m.id)}
-                          xOffset={modelOffset(i + 1)}
-                          namePrefix={m.name}
-                        />
+                        <ModelErrorBoundary
+                          key={`${m.id}:${m.url}`}
+                          onError={() => setCloudMsg(`MODEL "${m.name}" FAILED TO LOAD`)}
+                        >
+                          <ModelLoader
+                            url={m.url}
+                            onReady={onModelReady(m.id)}
+                            xOffset={modelOffset(i + 1)}
+                            namePrefix={m.name}
+                          />
+                        </ModelErrorBoundary>
                       ))}
                     </Suspense>
                     {modelUrl && showShadows && (
@@ -1573,9 +1776,18 @@ export function StudioMock({
                     <CameraRig view={view} />
                     <CameraBridge api={camApi} />
                     <BatchRenderer job={batchJob} />
+                    <FpsProbe target={fpsRef} />
                     <OrbitControls
                       makeDefault
-                      enablePan={false}
+                      enablePan
+                      enableDamping
+                      dampingFactor={0.08}
+                      zoomToCursor
+                      rotateSpeed={0.85}
+                      panSpeed={0.9}
+                      minDistance={1.5}
+                      maxDistance={24}
+                      screenSpacePanning={false}
                       autoRotate={autoRotate}
                       autoRotateSpeed={0.8}
                     />
@@ -1598,9 +1810,47 @@ export function StudioMock({
               <span className="viewport-tag tag-tr mono">{activeLabel}</span>
               <span className="viewport-tag tag-br mono">{view}</span>
               {dragging && <div className="drop-overlay mono">DROP GLB MODEL</div>}
+              {!readOnly && (
+                <>
+                  <button
+                    className="edge-tab edge-l mono"
+                    onClick={() => togglePanel('lc')}
+                    title={panels.lc ? 'Show left panel' : 'Hide left panel'}
+                  >
+                    {panels.lc ? '›' : '‹'}
+                  </button>
+                  <button
+                    className="edge-tab edge-r mono"
+                    onClick={() => togglePanel('rc')}
+                    title={panels.rc ? 'Show right panel' : 'Hide right panel'}
+                  >
+                    {panels.rc ? '‹' : '›'}
+                  </button>
+                  <button
+                    className="viewport-full mono"
+                    onClick={toggleFullscreen}
+                    title="Fullscreen viewport"
+                  >
+                    ⛶
+                  </button>
+                  <span className="viewport-hints mono">
+                    L-DRAG ORBIT · R-DRAG PAN · WHEEL ZOOM
+                  </span>
+                  <span className="viewport-tag tag-perf mono" ref={fpsRef}>
+                    — FPS
+                  </span>
+                </>
+              )}
             </div>
+            {!panels.rc && !readOnly && (
+              <div
+                className="panel-resizer rr"
+                onMouseDown={startResize('pr')}
+                title="Drag to resize panel"
+              />
+            )}
 
-            <aside className="mock-panel mock-right">
+            <aside className={`mock-panel mock-right ${panels.rc ? 'collapsed' : ''}`}>
               <p className="panel-label mono">COLOR / MATERIAL</p>
               <div className="swatches">
                 {SWATCHES.map((c, i) => (
@@ -2144,6 +2394,12 @@ export function StudioMock({
               </button>
               {!readOnly && (
                 <>
+                  <button className="cam-btn mono" onClick={() => setFreeOpen(true)}>
+                    TEXTURES
+                  </button>
+                  <button className="cam-btn mono" onClick={() => setHdriOpen(true)}>
+                    HDRI
+                  </button>
                   <button className="cam-btn mono" onClick={() => setViewsOpen(true)}>
                     VIEWS
                   </button>
@@ -2380,6 +2636,60 @@ export function StudioMock({
             </div>
           )}
         </Modal>
+      )}
+
+      {paletteOpen && !readOnly && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setPaletteOpen(false)}
+        >
+          <div
+            className="palette-card"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-label="Command palette"
+          >
+            <input
+              className="palette-input mono"
+              placeholder="TYPE A COMMAND — IMPORT, EXPORT, CAMERA…"
+              value={paletteQuery}
+              autoFocus
+              onChange={(e) => setPaletteQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault()
+                  setPaletteIndex((i) => Math.min(i + 1, paletteFiltered.length - 1))
+                } else if (e.key === 'ArrowUp') {
+                  e.preventDefault()
+                  setPaletteIndex((i) => Math.max(i - 1, 0))
+                } else if (e.key === 'Enter' && paletteFiltered[paletteIndex]) {
+                  runPaletteAction(paletteFiltered[paletteIndex])
+                } else if (e.key === 'Escape') {
+                  setPaletteOpen(false)
+                }
+              }}
+            />
+            <div className="palette-list">
+              {paletteFiltered.map((a, i) => (
+                <button
+                  key={a.id}
+                  className={`palette-item mono ${i === paletteIndex ? 'active' : ''}`}
+                  onMouseEnter={() => setPaletteIndex(i)}
+                  onClick={() => runPaletteAction(a)}
+                >
+                  <span>{a.label}</span>
+                  {a.hint && <span className="palette-hint">{a.hint}</span>}
+                </button>
+              ))}
+              {paletteFiltered.length === 0 && (
+                <p className="mono preset-empty">NO MATCHING COMMANDS</p>
+              )}
+            </div>
+            <p className="mono palette-foot">
+              ↑↓ NAVIGATE · ENTER RUN · ESC CLOSE
+            </p>
+          </div>
+        </div>
       )}
     </section>
   )

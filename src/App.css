@@ -504,8 +504,9 @@
 }
 
 .mock-body {
+  position: relative;
   display: grid;
-  grid-template-columns: 200px 1fr 220px;
+  grid-template-columns: var(--pl, 200px) 1fr var(--pr, 220px);
   min-height: 520px;
 }
 
