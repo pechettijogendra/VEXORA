@@ -11,7 +11,15 @@ import { useParallax } from '../hooks/useParallax'
 const LINE_1 = 'BRING PRODUCTS'
 const LINE_2 = 'TO LIFE IN 3D.'
 
-function SplitLine({ text, className }: { text: string; className?: string }) {
+function SplitLine({
+  text,
+  className,
+  gradTail = 0,
+}: {
+  text: string
+  className?: string
+  gradTail?: number
+}) {
   const ref = useRef<HTMLSpanElement>(null)
 
   useEffect(() => {
@@ -29,7 +37,11 @@ function SplitLine({ text, className }: { text: string; className?: string }) {
   return (
     <span ref={ref} className={`split-line ${className ?? ''}`} aria-label={text}>
       {text.split('').map((ch, i) => (
-        <span key={i} className="char" aria-hidden="true">
+        <span
+          key={i}
+          className={`char${i >= text.length - gradTail ? ' grad-char' : ''}`}
+          aria-hidden="true"
+        >
           {ch === ' ' ? ' ' : ch}
         </span>
       ))}
@@ -101,7 +113,7 @@ export function Hero() {
         <p className="eyebrow mono">OPEN-SOURCE · 3D PRODUCT STUDIO</p>
         <h1 className="hero-title">
           <SplitLine text={LINE_1} />
-          <SplitLine text={LINE_2} className="outline" />
+          <SplitLine text={LINE_2} className="outline" gradTail={3} />
         </h1>
         <p className="hero-sub">
           VEXORA is an open-source 3D product creation and customization
@@ -129,6 +141,9 @@ export function Hero() {
       </div>
 
       <div className="hero-visual" ref={viewportRef}>
+        <div className="float-chip chip-a mono">PBR MATERIALS</div>
+        <div className="float-chip chip-b mono">8K TILED RENDER</div>
+        <div className="float-chip chip-c mono">KEYFRAME TIMELINE</div>
         <div className="viewport">
           <span className="viewport-tag tag-tl mono">VIEWPORT / 001</span>
           <span className="viewport-tag tag-tr mono">DRAG TO ORBIT</span>
@@ -160,6 +175,10 @@ export function Hero() {
               autoRotateSpeed={0.6}
             />
           </Canvas>
+        </div>
+        <div className="scroll-cue mono" aria-hidden="true">
+          <span>SCROLL</span>
+          <i />
         </div>
       </div>
     </section>

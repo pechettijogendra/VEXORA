@@ -53,7 +53,11 @@ export function Features() {
       </Reveal>
       <div className="features-grid">
         {features.map((f, i) => (
-          <Reveal key={f.index} delay={i * 90}>
+          <Reveal
+            key={f.index}
+            delay={i * 90}
+            className={i === 0 ? 'span-2' : undefined}
+          >
             <SpotlightCard className="feature-card">
               <span className="feature-index mono">{f.index}</span>
               <h3>{f.title}</h3>

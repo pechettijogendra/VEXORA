@@ -3453,3 +3453,118 @@
   border-radius: 8px;
   padding: 5px 10px;
 }
+
+/* ============ Liquid upgrade — cards, steps, CTA ============ */
+
+.hero-visual {
+  position: relative;
+}
+
+/* Showcase cards — lift + visual zoom on hover */
+.showcase-card {
+  border-radius: 16px;
+  overflow: hidden;
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.35s;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.6) inset, 0 20px 45px -25px rgba(17, 19, 17, 0.35);
+}
+
+.showcase-card:hover {
+  transform: translateY(-6px);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.7) inset, 0 34px 60px -25px rgba(17, 19, 17, 0.45);
+}
+
+.showcase-visual {
+  overflow: hidden;
+}
+
+.showcase-visual canvas {
+  transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.showcase-card:hover .showcase-visual canvas {
+  transform: scale(1.06);
+}
+
+/* Feature cards — glassy lift */
+.feature-card {
+  height: 100%;
+  border-radius: 14px;
+  transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.3s;
+}
+
+.feature-card:hover {
+  transform: translateY(-4px);
+}
+
+.features-grid > .span-2 .feature-card {
+  min-height: 100%;
+}
+
+/* Steps — ghost numerals + hover edge */
+.step-card {
+  position: relative;
+  border-radius: 16px;
+  overflow: hidden;
+  transition: transform 0.3s, border-color 0.3s, box-shadow 0.3s;
+}
+
+.step-card::before {
+  content: attr(data-step);
+  position: absolute;
+  top: -18px;
+  right: 8px;
+  font-family: var(--font-heading);
+  font-size: 110px;
+  font-weight: 700;
+  line-height: 1;
+  color: transparent;
+  -webkit-text-stroke: 1px rgba(17, 19, 17, 0.12);
+  pointer-events: none;
+}
+
+.step-card:hover {
+  transform: translateY(-4px);
+  border-color: rgba(165, 214, 111, 0.6);
+  box-shadow: 0 24px 50px -25px rgba(17, 19, 17, 0.4);
+}
+
+/* Final CTA — deep gradient + lime glow */
+.final-cta {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(900px 500px at 50% 120%, rgba(165, 214, 111, 0.22), transparent 65%),
+    radial-gradient(700px 400px at 85% -10%, rgba(110, 140, 255, 0.18), transparent 60%),
+    linear-gradient(180deg, #14171a, #0a0b0e);
+}
+
+.final-cta::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, 0.06) 48%, transparent 60%);
+  transform: translateX(-100%);
+  animation: cta-sheen 7s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes cta-sheen {
+  0%, 55% { transform: translateX(-100%); }
+  85%, 100% { transform: translateX(100%); }
+}
+
+.final-cta h2 .text-stone {
+  background: linear-gradient(90deg, #8fae6a, var(--lime) 55%, #d7f0a8);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* Footer word — subtle gradient (clears the outline stroke) */
+.footer-word {
+  -webkit-text-stroke: 0;
+  background: linear-gradient(180deg, rgba(245, 245, 240, 0.9), rgba(245, 245, 240, 0.12));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}

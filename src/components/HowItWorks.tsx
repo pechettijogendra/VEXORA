@@ -22,7 +22,7 @@ export function HowItWorks() {
         <div className="steps-grid">
           {STEPS.map((s, i) => (
             <Reveal key={s.n} delay={i * 90}>
-              <article className="step-card">
+              <article className="step-card" data-step={s.n}>
                 <span className="step-num mono">{s.n}</span>
                 <h3>{s.title}</h3>
                 <p>{s.desc}</p>
