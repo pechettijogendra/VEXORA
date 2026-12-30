@@ -1774,6 +1774,7 @@ export function StudioMock({
   /** Blender-style modal transform (G/R/S) — non-null while a drag-modal
    *  is capturing the mouse. */
   const [modalMode, setModalMode] = useState<'translate' | 'rotate' | 'scale' | null>(null)
+  const [modalAxis, setModalAxis] = useState<string | null>(null)
   const [timelineOpen, setTimelineOpen] = useState(false)
   const [spinUi, setSpinUi] = useState({ playing: false, t: 0, duration: 6 })
   const spinRef = useRef<SpinState>({ playing: false, duration: 6, t: 0, offset: 0, loop: true })
@@ -2528,6 +2529,10 @@ export function StudioMock({
     accumDY: number // pixels, scale mode
     lastX: number
     lastY: number
+    // Blender axis constraint: X/Y/Z during modal locks the transform axis;
+    // pressing the same axis again flips its direction.
+    axis: 'x' | 'y' | 'z' | null
+    axisSign: 1 | -1
   }
   const modalRef = useRef<ModalDrag | null>(null)
   const modalCleanup = useRef<(() => void) | null>(null)
@@ -2546,6 +2551,7 @@ export function StudioMock({
     modalCleanup.current = null
     modalRef.current = null
     setModalMode(null)
+    setModalAxis(null)
     if (!m) return
     if (m.edit) {
       if (commit) {
@@ -2641,10 +2647,13 @@ export function StudioMock({
         accumDY: 0,
         lastX: 0,
         lastY: 0,
+        axis: null,
+        axisSign: 1,
       }
       setModalMode(mode)
+      setModalAxis(null)
       setCloudMsg(
-        `${mode.toUpperCase()} ELEMENTS — MOVE MOUSE · LMB OK · RMB/ESC CANCEL`,
+        `${mode.toUpperCase()} ELEMENTS — MOVE MOUSE · X/Y/Z AXIS · LMB OK · RMB/ESC CANCEL`,
       )
       attachModalListeners(canvas)
       return
@@ -2675,10 +2684,13 @@ export function StudioMock({
       accumDY: 0,
       lastX: 0,
       lastY: 0,
+      axis: null,
+      axisSign: 1,
     }
     setModalMode(mode)
+    setModalAxis(null)
     setCloudMsg(
-      `${mode.toUpperCase()} — MOVE MOUSE · LMB CONFIRM · RMB/ESC CANCEL`,
+      `${mode.toUpperCase()} — MOVE MOUSE · X/Y/Z AXIS · LMB CONFIRM · RMB/ESC CANCEL`,
     )
     attachModalListeners(canvas)
   }
@@ -2710,9 +2722,16 @@ export function StudioMock({
           mesh.updateMatrixWorld()
           const a = mesh.worldToLocal(m.hit0.clone())
           const b = mesh.worldToLocal(hit.clone())
-          const dx = b.x - a.x
-          const dy = b.y - a.y
-          const dz = b.z - a.z
+          let dx = b.x - a.x
+          let dy = b.y - a.y
+          let dz = b.z - a.z
+          // Axis constraint: keep only the chosen mesh-local component.
+          if (m.axis) {
+            const d = [dx, dy, dz]
+            const i = m.axis === 'x' ? 0 : m.axis === 'y' ? 1 : 2
+            for (let j = 0; j < 3; j++) d[j] = j === i ? d[j] * m.axisSign : 0
+            ;[dx, dy, dz] = d
+          }
           const arr = m.edit.geo.pos.array as Float32Array
           const { vertIdx, start } = m.edit
           for (let k = 0; k < vertIdx.length; k++) {
@@ -2724,9 +2743,18 @@ export function StudioMock({
           }
           m.edit.geo.pos.needsUpdate = true
         } else {
-          const target = m.startWorldPos
-            .clone()
-            .add(hit.clone().sub(m.hit0))
+          // World-space drag delta, optionally projected onto the
+          // constrained world axis (X/Y/Z, sign-flippable).
+          const delta = hit.clone().sub(m.hit0)
+          if (m.axis) {
+            const dir = new THREE.Vector3(
+              m.axis === 'x' ? m.axisSign : 0,
+              m.axis === 'y' ? m.axisSign : 0,
+              m.axis === 'z' ? m.axisSign : 0,
+            )
+            delta.copy(dir.multiplyScalar(delta.dot(dir)))
+          }
+          const target = m.startWorldPos.clone().add(delta)
           if (m.obj.parent) m.obj.parent.worldToLocal(target)
           m.obj.position.copy(target)
         }
@@ -2735,7 +2763,16 @@ export function StudioMock({
         m.lastX = e.clientX
         m.accumAngle += dx * 0.00873 // ~0.5° per px
         const axis = new THREE.Vector3()
-        c.getWorldDirection(axis)
+        if (m.axis) {
+          // Constrained: rotate about the world X/Y/Z axis.
+          axis.set(
+            m.axis === 'x' ? m.axisSign : 0,
+            m.axis === 'y' ? m.axisSign : 0,
+            m.axis === 'z' ? m.axisSign : 0,
+          )
+        } else {
+          c.getWorldDirection(axis)
+        }
         const qd = new THREE.Quaternion().setFromAxisAngle(axis, m.accumAngle)
         if (m.edit) {
           // Rotate selected verts about their centroid. The accumulated
@@ -2775,7 +2812,28 @@ export function StudioMock({
         m.accumDY += dy
         // Mouse up (negative dy) scales up — Blender convention.
         const f = Math.min(20, Math.max(0.05, 1 - m.accumDY * 0.004))
-        if (m.edit) {
+        if (m.axis) {
+          // Constrained: scale only the chosen component.
+          const s = m.startScale.clone()
+          const comp: [number, number, number] = [s.x, s.y, s.z]
+          const i = m.axis === 'x' ? 0 : m.axis === 'y' ? 1 : 2
+          comp[i] *= f
+          s.set(comp[0], comp[1], comp[2])
+          if (m.edit) {
+            const arr = m.edit.geo.pos.array as Float32Array
+            const { vertIdx, start, centroid } = m.edit
+            for (let k = 0; k < vertIdx.length; k++) {
+              const vi = vertIdx[k] * 3
+              const si = k * 3
+              arr[vi] = centroid.x + (start[si] - centroid.x) * (i === 0 ? f : 1)
+              arr[vi + 1] = centroid.y + (start[si + 1] - centroid.y) * (i === 1 ? f : 1)
+              arr[vi + 2] = centroid.z + (start[si + 2] - centroid.z) * (i === 2 ? f : 1)
+            }
+            m.edit.geo.pos.needsUpdate = true
+          } else {
+            m.obj.scale.copy(s)
+          }
+        } else if (m.edit) {
           const arr = m.edit.geo.pos.array as Float32Array
           const { vertIdx, start, centroid } = m.edit
           for (let k = 0; k < vertIdx.length; k++) {
@@ -3038,6 +3096,29 @@ export function StudioMock({
           setEditSel((s) => ({ ...s, [editSelMode]: [] }))
         }
         return
+      }
+      // Blender axis constraint: X/Y/Z during a modal transform locks the
+      // axis; pressing the same axis again flips its direction.
+      if (modalRef.current) {
+        const ak = e.key.toLowerCase()
+        if (
+          !e.ctrlKey && !e.metaKey && !e.altKey &&
+          (ak === 'x' || ak === 'y' || ak === 'z')
+        ) {
+          e.preventDefault()
+          const m = modalRef.current
+          if (m.axis === ak) m.axisSign = m.axisSign === 1 ? -1 : 1
+          else {
+            m.axis = ak as 'x' | 'y' | 'z'
+            m.axisSign = 1
+          }
+          const label = `${m.axis!.toUpperCase()}${m.axisSign < 0 ? '−' : '+'}`
+          setModalAxis(label)
+          setCloudMsg(
+            `${m.mode.toUpperCase()} — ${label} — LMB OK · RMB/ESC CANCEL`,
+          )
+          return
+        }
       }
       if (e.ctrlKey || e.metaKey) {
         const k = e.key.toLowerCase()
@@ -3977,7 +4058,7 @@ export function StudioMock({
                   </button>
                   <span className="viewport-hints mono">
                     {modalMode
-                      ? `${modalMode.toUpperCase()} — MOVE MOUSE · LMB OK · RMB/ESC CANCEL`
+                      ? `${modalMode.toUpperCase()}${modalAxis ? ` · ${modalAxis}` : ''} — MOVE MOUSE · LMB OK · RMB/ESC CANCEL`
                       : editMode
                         ? 'EDIT MODE · 1/2/3 ELEMENT · SHIFT+CLICK MULTI · G/R/S MOVE · TAB DONE'
                         : 'G/R/S TRANSFORM · TAB EDIT · 1/3/7/0 VIEWS · L-DRAG ORBIT'}
