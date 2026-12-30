@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
+import { BrowserRouter, Routes, Route } from 'react-router-dom'
 import { Landing } from './pages/Landing'
 import { AuthPage } from './pages/AuthPage'
 import { OnboardingPage } from './pages/OnboardingPage'
@@ -16,6 +16,7 @@ import { FeaturesPage } from './pages/FeaturesPage'
 import { ExplorePage } from './pages/ExplorePage'
 import { PrivacyPage, TermsPage } from './pages/LegalPages'
 import { SharePage } from './pages/SharePage'
+import { NotFoundPage } from './pages/NotFoundPage'
 import { RequireAuth } from './components/RequireAuth'
 import './App.css'
 
@@ -67,7 +68,7 @@ export default function App() {
         />
 
         <Route path="/share/:id" element={<SharePage />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route path="*" element={<NotFoundPage />} />
       </Routes>
     </BrowserRouter>
   )
