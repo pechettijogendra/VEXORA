@@ -10,14 +10,6 @@ export function NotFoundPage() {
   useEffect(() => {
     const ctx = gsap.context(() => {
       gsap.from('.nf-eyebrow', { opacity: 0, y: 18, duration: 0.7, ease: 'power3.out' })
-      gsap.from('.nf-code', {
-        opacity: 0,
-        scale: 0.7,
-        rotateX: -40,
-        duration: 1,
-        ease: 'back.out(1.6)',
-        delay: 0.15,
-      })
       gsap.from('.nf-copy > *', {
         opacity: 0,
         y: 24,
@@ -27,14 +19,6 @@ export function NotFoundPage() {
         delay: 0.45,
       })
       gsap.from('.nf-scene', { opacity: 0, scale: 0.92, duration: 1.2, ease: 'power2.out', delay: 0.3 })
-
-      // periodic RGB-split glitch on the big code
-      const glitch = gsap.timeline({ repeat: -1, repeatDelay: 4.5, delay: 3 })
-      glitch
-        .to('.nf-code', { x: -8, skewX: -6, duration: 0.06 })
-        .to('.nf-code', { x: 9, skewX: 5, duration: 0.06 })
-        .to('.nf-code', { x: -4, skewX: -3, duration: 0.06 })
-        .to('.nf-code', { x: 0, skewX: 0, duration: 0.12 })
     }, root)
     return () => ctx.revert()
   }, [])
@@ -69,10 +53,7 @@ export function NotFoundPage() {
       <section className="nf-hero">
         <div className="nf-copy">
           <p className="eyebrow mono nf-eyebrow">ERROR // 404</p>
-          <h1 className="nf-code" aria-label="404">
-            4<span className="nf-zero">0</span>4
-          </h1>
-          <p className="nf-title">This page took a wrong turn in the viewport.</p>
+          <h1 className="nf-title">This page took a wrong turn in the viewport.</h1>
           <p className="nf-sub">
             The model you're looking for isn't in this scene — it may have been
             moved, renamed, or never exported at all.
@@ -85,7 +66,7 @@ export function NotFoundPage() {
               BROWSE MODELS
             </Link>
           </div>
-          <p className="nf-hint mono">TIP — press ESC in the editor to cancel any transform</p>
+          <p className="nf-hint mono">DRAG TO ORBIT THE 404 · SCROLL TO ZOOM</p>
         </div>
         <div className="nf-scene" aria-hidden="true">
           <NotFoundScene />
